@@ -737,9 +737,19 @@
     try {
       const wrapper = $('pdfCanvasWrapper');
       const availableW = Math.max(260, Math.min(920, (wrapper.clientWidth || window.innerWidth - 40) - 24));
-      const size = await window.SunoPDFEngine.renderPageToCanvas(pageNum, canvas, availableW);
+      const size = await window.SunoPDFEngine.renderPageToCanvas(
+        pageNum,
+        canvas,
+        availableW,
+        window.innerWidth <= 768
+      );
       if (size) {
         stage.style.aspectRatio = `${size.cssWidth} / ${size.cssHeight}`;
+        const crop = size.crop || { x: 0, y: 0, w: 1, h: 1 };
+        stage.dataset.cropX = String(crop.x);
+        stage.dataset.cropY = String(crop.y);
+        stage.dataset.cropWidth = String(crop.w);
+        stage.dataset.cropHeight = String(crop.h);
       }
       applyFocusFontScale();
       if (ph) ph.style.display = 'none';
@@ -1190,13 +1200,39 @@
     });
   }
 
+  function mapPdfRectToCrop(rect, crop) {
+    const cropLeft = crop.x * 100;
+    const cropTop = crop.y * 100;
+    const cropRight = cropLeft + crop.w * 100;
+    const cropBottom = cropTop + crop.h * 100;
+    const left = Math.max(Number(rect.x) || 0, cropLeft);
+    const top = Math.max(Number(rect.y) || 0, cropTop);
+    const right = Math.min((Number(rect.x) || 0) + (Number(rect.w) || 0), cropRight);
+    const bottom = Math.min((Number(rect.y) || 0) + (Number(rect.h) || 0), cropBottom);
+    if (right <= left || bottom <= top) return null;
+
+    return {
+      x: ((left - cropLeft) / (crop.w * 100)) * 100,
+      y: ((top - cropTop) / (crop.h * 100)) * 100,
+      w: ((right - left) / (crop.w * 100)) * 100,
+      h: ((bottom - top) / (crop.h * 100)) * 100
+    };
+  }
+
   function renderPdfPageOverlay(pageNum, pageData) {
     const layer = $(`pdf-hl-${pageNum}`);
     const statusEl = $(`pdf-page-status-${pageNum}`);
+    const stage = $(`pdf-stage-${pageNum}`);
     if (!layer) return;
     layer.innerHTML = '';
 
     if (!pageData) return;
+    const crop = stage ? {
+      x: Number(stage.dataset.cropX) || 0,
+      y: Number(stage.dataset.cropY) || 0,
+      w: Number(stage.dataset.cropWidth) || 1,
+      h: Number(stage.dataset.cropHeight) || 1
+    } : { x: 0, y: 0, w: 1, h: 1 };
 
     if (pageData.fromOcr) {
       if (statusEl) statusEl.innerHTML = '<span class="ocr-badge">✓ OCR Ready</span>';
@@ -1219,15 +1255,17 @@
     (pageData.lines || []).forEach((line, lineIdx) => {
       // Soft line highlight background band
       (line.rects || []).forEach((r) => {
+        const visibleRect = mapPdfRectToCrop(r, crop);
+        if (!visibleRect) return;
         const lbox = document.createElement('div');
         const isLineActive = state.currentPage === pageNum && state.activeSentenceIndex === lineIdx;
         lbox.className = `pdf-line-box ${isLineActive ? 'active' : ''}`;
         lbox.dataset.page = String(pageNum);
         lbox.dataset.idx = String(lineIdx);
-        lbox.style.left = `${r.x}%`;
-        lbox.style.top = `${r.y}%`;
-        lbox.style.width = `${r.w}%`;
-        lbox.style.height = `${r.h}%`;
+        lbox.style.left = `${visibleRect.x}%`;
+        lbox.style.top = `${visibleRect.y}%`;
+        lbox.style.width = `${visibleRect.w}%`;
+        lbox.style.height = `${visibleRect.h}%`;
         layer.appendChild(lbox);
       });
 
@@ -1235,6 +1273,8 @@
       const words = Array.isArray(line.words) && line.words.length ? line.words : [];
       if (words.length) {
         words.forEach((w, wordIdx) => {
+          const visibleRect = mapPdfRectToCrop(w, crop);
+          if (!visibleRect) return;
           const wbox = document.createElement('div');
           const isWordActive =
             state.currentPage === pageNum &&
@@ -1244,10 +1284,10 @@
           wbox.dataset.page = String(pageNum);
           wbox.dataset.idx = String(lineIdx);
           wbox.dataset.widx = String(wordIdx);
-          wbox.style.left = `${w.x}%`;
-          wbox.style.top = `${w.y}%`;
-          wbox.style.width = `${w.w}%`;
-          wbox.style.height = `${w.h}%`;
+          wbox.style.left = `${visibleRect.x}%`;
+          wbox.style.top = `${visibleRect.y}%`;
+          wbox.style.width = `${visibleRect.w}%`;
+          wbox.style.height = `${visibleRect.h}%`;
           wbox.title = `Tap to read • Hold/Right-click for meaning: "${w.text}"`;
           attachWordInteractions(wbox, w.text, pageNum, lineIdx, wordIdx);
           layer.appendChild(wbox);
@@ -1255,12 +1295,14 @@
       } else if (line.rects && line.rects[0]) {
         // Fallback: click line
         const r = line.rects[0];
+        const visibleRect = mapPdfRectToCrop(r, crop);
+        if (!visibleRect) return;
         const hit = document.createElement('div');
         hit.className = 'pdf-word-box';
-        hit.style.left = `${r.x}%`;
-        hit.style.top = `${r.y}%`;
-        hit.style.width = `${r.w}%`;
-        hit.style.height = `${r.h}%`;
+        hit.style.left = `${visibleRect.x}%`;
+        hit.style.top = `${visibleRect.y}%`;
+        hit.style.width = `${visibleRect.w}%`;
+        hit.style.height = `${visibleRect.h}%`;
         attachWordInteractions(hit, line.text, pageNum, lineIdx, 0);
         layer.appendChild(hit);
       }

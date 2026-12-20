@@ -118,11 +118,47 @@
     return activeDoc ? activeDoc.numPages : 0;
   }
 
+  function findNonWhitePixelBounds(ctx, width, height) {
+    const imageData = ctx.getImageData(0, 0, width, height);
+    const data = imageData.data;
+    let minX = width;
+    let minY = height;
+    let maxX = -1;
+    let maxY = -1;
+
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const index = (y * width + x) * 4;
+        if (data[index + 3] && (data[index] < 248 || data[index + 1] < 248 || data[index + 2] < 248)) {
+          minX = Math.min(minX, x);
+          minY = Math.min(minY, y);
+          maxX = Math.max(maxX, x);
+          maxY = Math.max(maxY, y);
+        }
+      }
+    }
+
+    return maxX < minX || maxY < minY
+      ? null
+      : { minX, minY, maxX: maxX + 1, maxY: maxY + 1, imageData };
+  }
+
+  function expandBoundsToMinimum(start, end, total, minimumSize) {
+    const size = end - start;
+    if (size >= minimumSize) return { start, end };
+
+    const center = (start + end) / 2;
+    let expandedStart = Math.max(0, Math.floor(center - minimumSize / 2));
+    let expandedEnd = Math.min(total, expandedStart + minimumSize);
+    expandedStart = Math.max(0, expandedEnd - minimumSize);
+    return { start: expandedStart, end: expandedEnd };
+  }
+
   /**
-   * Render a PDF page onto a visible <canvas> crisp for mobile/retina screens.
+   * Render a PDF page onto a visible <canvas>, optionally trimming mobile whitespace.
    * Safe for multi-page continuous scrolling (tracks render tasks per page).
    */
-  async function renderPageToCanvas(pageNum, canvas, containerWidth) {
+  async function renderPageToCanvas(pageNum, canvas, containerWidth, cropWhitespace = false) {
     if (!activeDoc || !canvas) return null;
     const safePage = Math.max(1, Math.min(activeDoc.numPages, pageNum));
     const page = await activeDoc.getPage(safePage);
@@ -158,10 +194,62 @@
       if (renderTasks.get(safePage) === task) renderTasks.delete(safePage);
     }
 
-    return {
-      cssWidth: Math.round(targetCssWidth),
-      cssHeight: Math.round(baseViewport.height * cssScale)
-    };
+    const fullWidth = canvas.width;
+    const fullHeight = canvas.height;
+    let crop = { x: 0, y: 0, w: 1, h: 1 };
+    let cssWidth = Math.round(targetCssWidth);
+    let cssHeight = Math.round(baseViewport.height * cssScale);
+
+    if (cropWhitespace) {
+      try {
+        const bounds = findNonWhitePixelBounds(ctx, fullWidth, fullHeight);
+        if (bounds) {
+          const padding = Math.ceil(Math.max(dpr * 8, Math.min(fullWidth, fullHeight) * 0.012));
+          const horizontalBounds = expandBoundsToMinimum(
+            Math.max(0, bounds.minX - padding),
+            Math.min(fullWidth, bounds.maxX + padding),
+            fullWidth,
+            Math.ceil(fullWidth / 1.45)
+          );
+          const left = horizontalBounds.start;
+          const right = horizontalBounds.end;
+          const top = Math.max(0, bounds.minY - padding);
+          const bottom = Math.min(fullHeight, bounds.maxY + padding);
+          const croppedWidth = right - left;
+          const croppedHeight = bottom - top;
+
+          if (croppedWidth > 0 && croppedHeight > 0 &&
+            (croppedWidth < fullWidth * 0.985 || croppedHeight < fullHeight * 0.985)) {
+            const image = ctx.createImageData(croppedWidth, croppedHeight);
+            const rowBytes = croppedWidth * 4;
+            for (let row = 0; row < croppedHeight; row++) {
+              const sourceStart = ((top + row) * fullWidth + left) * 4;
+              image.data.set(
+                bounds.imageData.data.subarray(sourceStart, sourceStart + rowBytes),
+                row * rowBytes
+              );
+            }
+            canvas.width = croppedWidth;
+            canvas.height = croppedHeight;
+            canvas.getContext('2d').putImageData(image, 0, 0);
+            cssWidth = croppedWidth / dpr;
+            cssHeight = croppedHeight / dpr;
+            canvas.style.width = `${cssWidth}px`;
+            canvas.style.height = `${cssHeight}px`;
+            crop = {
+              x: left / fullWidth,
+              y: top / fullHeight,
+              w: croppedWidth / fullWidth,
+              h: croppedHeight / fullHeight
+            };
+          }
+        }
+      } catch (err) {
+        console.warn('Automatic PDF margin crop failed; showing the full page instead.', err);
+      }
+    }
+
+    return { cssWidth, cssHeight, crop };
   }
 
   function charVisualWeight(ch) {
