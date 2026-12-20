@@ -8,13 +8,15 @@
 
   const SETTINGS_KEY = 'sunopdf_settings_v1';
 
+  const PROD_BACKEND_URL = 'https://sunopdf-tts-backend.onrender.com';
+
   const IS_LOCALHOST =
     typeof window !== 'undefined' &&
     (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
 
   const DEFAULT_SETTINGS = {
-    // Auto-uses localhost when testing locally; paste your free Render.com URL here once deployed!
-    ttsBackendUrl: IS_LOCALHOST ? 'http://localhost:8000' : '',
+    // Auto-uses local backend for Mac testing; uses live Render backend everywhere else!
+    ttsBackendUrl: IS_LOCALHOST ? 'http://localhost:8000' : PROD_BACKEND_URL,
 
     // Optional: Free Supabase Storage (1 GB free, NO credit card required)
     supabaseUrl: '',
@@ -39,7 +41,12 @@
     try {
       const raw = localStorage.getItem(SETTINGS_KEY);
       if (raw) {
-        return Object.assign({}, DEFAULT_SETTINGS, JSON.parse(raw));
+        const merged = Object.assign({}, DEFAULT_SETTINGS, JSON.parse(raw));
+        // Auto-upgrade empty or localhost URL when opened on hosted HTTPS (phones/tablets)
+        if (!IS_LOCALHOST && (!merged.ttsBackendUrl || merged.ttsBackendUrl.includes('localhost') || merged.ttsBackendUrl.includes('127.0.0.1'))) {
+          merged.ttsBackendUrl = PROD_BACKEND_URL;
+        }
+        return merged;
       }
     } catch (e) {
       console.warn('Failed to load settings:', e);
