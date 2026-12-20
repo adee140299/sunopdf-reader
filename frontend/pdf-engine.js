@@ -360,9 +360,10 @@
 
     // Group items lying on the same visual baseline (ignoring drop-caps for tolerance!)
     const lineGroups = [];
+    const dropCaps = [];
     for (const b of rawBoxes) {
       if (isDropCap(b)) {
-        // Keep tiny single drop-cap separate so it doesn't balloon normal line height
+        dropCaps.push(b);
         continue;
       }
       const last = lineGroups[lineGroups.length - 1];
@@ -378,6 +379,35 @@
       lineGroups.push({ items: [b], yMid: b.yMid, avgH: Math.min(b.height, medianH * 1.8) });
     }
 
+    for (const cap of dropCaps) {
+      let closestGroup = null;
+      let closestDistance = Infinity;
+      for (const group of lineGroups) {
+        const firstX = Math.min(...group.items.map((item) => item.x));
+        const horizontalGap = firstX - cap.xEnd;
+        const verticalDistance = Math.abs(cap.yBottom - group.yMid);
+        if (
+          cap.x < firstX &&
+          horizontalGap >= -medianH * 0.75 &&
+          horizontalGap <= medianH * 1.5 &&
+          verticalDistance <= medianH * 1.5 &&
+          verticalDistance < closestDistance
+        ) {
+          closestGroup = group;
+          closestDistance = verticalDistance;
+        }
+      }
+
+      if (closestGroup) {
+        closestGroup.items.push(cap);
+        closestGroup.items.sort((a, b) => a.x - b.x);
+      } else {
+        lineGroups.push({ items: [cap], yMid: cap.yMid, avgH: medianH });
+      }
+    }
+
+    lineGroups.sort((a, b) => a.yMid - b.yMid);
+
     // Split each baseline group across column gutters so Left & Right columns NEVER merge!
     const lines = [];
     for (const group of lineGroups) {
@@ -391,8 +421,12 @@
         let prevEnd = null;
         const charRanges = [];
 
-        for (const it of segItems) {
-          if (text && prevEnd !== null && it.x - prevEnd > it.height * 0.14 && !text.endsWith(' ') && !it.str.startsWith(' ')) {
+        for (let itemIndex = 0; itemIndex < segItems.length; itemIndex++) {
+          const it = segItems[itemIndex];
+          const prevItem = itemIndex > 0 ? segItems[itemIndex - 1] : null;
+          const dropCapPrefix = prevItem && isDropCap(prevItem) && Array.from(prevItem.str.trim()).length === 1;
+          const spaceThreshold = dropCapPrefix ? medianH * 0.8 : it.height * 0.14;
+          if (text && prevEnd !== null && it.x - prevEnd > spaceThreshold && !text.endsWith(' ') && !it.str.startsWith(' ')) {
             text += ' ';
           }
           const itemWidth = Math.max(2, it.xEnd - it.x);
@@ -411,16 +445,21 @@
           });
           prevEnd = it.xEnd;
           if (it.x < minX) minX = it.x;
-          if (it.yTop < minY) minY = it.yTop;
           if (it.xEnd > maxX) maxX = it.xEnd;
-          if (it.yTop + it.height > maxY) maxY = it.yTop + it.height;
         }
 
         const cleaned = text.replace(/\s+/g, ' ').trim();
         if (!cleaned) continue;
 
+        const normalItems = segItems.filter((item) => !isDropCap(item));
+        const verticalItems = normalItems.length ? normalItems : segItems;
+        verticalItems.forEach((item) => {
+          minY = Math.min(minY, item.yTop);
+          maxY = Math.max(maxY, item.yTop + item.height);
+        });
+
         // Cap vertical box cleanly against normal line height so highlights never overlap adjacent lines!
-        const cappedH = Math.min(maxY - minY, Math.max(medianH * 1.55, segItems[0].height * 1.25));
+        const cappedH = Math.min(maxY - minY, Math.max(medianH * 1.55, verticalItems[0].height * 1.25));
         const padX = 1.5;
         const xPct = Math.max(0, ((minX - padX) / vpW) * 100);
         const yPct = Math.max(0, (minY / vpH) * 100);
@@ -531,12 +570,12 @@
       return true;
     }
 
-    // 4. Short running margin headers/footers (e.g., "2  ATOMIC HABITS", "CHAPTER 1   14")
+    // 4. Short running margin headers/footers (e.g., "2  ATOMIC HABITS")
     if (isMargin && txt.length <= 42) {
-      // Margin line that starts or ends with a standalone number and isn't a real sentence
-      const hasEdgePageNum = /^\d{1,4}\s+\S/.test(txt) || /\S\s+\d{1,4}$/.test(txt);
+      // Only remove a leading page number; trailing numbers can be meaningful Hindi headings.
+      const hasLeadingPageNum = /^\d{1,4}\s+\S/.test(txt);
       const endsWithSentencePunct = /[.!?।]$/.test(txt);
-      if ((hasEdgePageNum && !endsWithSentencePunct) || hasUrl || hasEmail || hasWatermark) {
+      if ((hasLeadingPageNum && !endsWithSentencePunct) || hasUrl || hasEmail || hasWatermark) {
         return true;
       }
       // Single very short uppercase margin title without sentence punctuation
