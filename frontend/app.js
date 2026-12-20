@@ -1041,7 +1041,6 @@
     );
 
     const lockSubtitle = [
-      `P${state.currentPage}/${state.numPages}`,
       `Pg ${formatLockScreenTime(pageTime)}`,
       wordsToChapterEnd === null ? '' : `Ch ${formatLockScreenTime(chapterTime)}`,
       `Bk ${formatLockScreenTime(bookTime)}`

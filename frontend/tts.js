@@ -262,12 +262,16 @@
   function updateMediaSessionMetadata() {
     if (!('mediaSession' in navigator)) return;
     try {
-      const customArtist = currentMeta.lockSubtitle || `${currentMeta.title || 'SunoPDF'} • Page ${currentMeta.pageNum} / ${currentMeta.totalPages}`;
+      const currentLine = currentSentences[currentIndex] && currentSentences[currentIndex].trim();
+      const pageInfo = currentMeta.pageNum && currentMeta.totalPages
+        ? `Page ${currentMeta.pageNum} / ${currentMeta.totalPages}`
+        : '';
+      const customArtist = [currentMeta.title || 'SunoPDF', pageInfo].filter(Boolean).join(' • ');
       const artworkUrl = new URL('./icons/icon-512.png', window.location.href).href;
       navigator.mediaSession.metadata = new MediaMetadata({
-        title: currentMeta.title || 'SunoPDF Document',
+        title: currentLine || currentMeta.title || 'SunoPDF Document',
         artist: customArtist,
-        album: 'SunoPDF Voice Reader',
+        album: currentMeta.lockSubtitle || 'SunoPDF Voice Reader',
         artwork: [
           { src: artworkUrl, sizes: '512x512', type: 'image/png' }
         ]
@@ -699,6 +703,7 @@
     }
 
     currentIndex = index;
+    updateMediaSessionMetadata();
     callbacks.onSentenceChange(currentIndex);
     callbacks.onStatus('Loading sentence audio...');
 
@@ -771,6 +776,7 @@
     window.speechSynthesis.cancel();
     currentIndex = index;
     currentWordIndex = startWordIdx || 0;
+    updateMediaSessionMetadata();
     callbacks.onSentenceChange(currentIndex);
     callbacks.onWordChange(currentIndex, currentWordIndex);
 
