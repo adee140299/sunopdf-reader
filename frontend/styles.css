@@ -1238,6 +1238,10 @@ body.focus-mode.reader-is-active.reading-time-hidden .reading-time-bar {
   display: none;
 }
 
+body.focus-mode.reader-is-active.reading-time-hidden .reading-time-restore {
+  display: inline-flex;
+}
+
 .reading-time-restore,
 .focus-reader-tools,
 .focus-reader-mode-toggle {

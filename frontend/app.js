@@ -174,8 +174,8 @@
     if (label) label.textContent = state.focusMode ? 'Controls' : 'Full PDF';
     applyFocusFontScale();
     clearReadingTimeHideTimer();
-    setReadingTimePanelHidden(state.focusMode && hideReadingTime);
-    if (state.focusMode && !hideReadingTime) scheduleReadingTimePanelHide();
+    // Always keep the Time Remaining box closed by default; open only when user taps "Time left"
+    setReadingTimePanelHidden(true);
     if (prev !== state.focusMode && state.activePdf && state.view === 'reader') {
       requestAnimationFrame(() => scrollToPage(state.currentPage, 'auto'));
     }
@@ -1847,7 +1847,6 @@
     });
     $('readingTimeRestoreBtn').addEventListener('click', () => {
       setReadingTimePanelHidden(false);
-      scheduleReadingTimePanelHide();
     });
     $('readerFontDownBtn').addEventListener('click', () => changeFocusFontScale(-0.1));
     $('readerFontUpBtn').addEventListener('click', () => changeFocusFontScale(0.1));
