@@ -134,7 +134,7 @@
     const viewMode = isDemo ? 'text' : (window.SunoConfig.getSettings().readerViewMode || 'pdf');
     const isTextView = viewMode === 'text';
     const scale = mobileFocus && isTextView ? state.focusZoom : 1;
-    $('readerFontScale').textContent = mobileFocus && !isTextView ? 'Fit' : `${Math.round(scale * 100)}%`;
+    $('readerFontScale').textContent = `${Math.round(scale * 100)}%`;
     $('focusReaderModeToggle').textContent = isTextView ? 'PDF' : 'Text';
     $('focusReaderModeToggle').setAttribute(
       'aria-label',
@@ -145,6 +145,10 @@
     $('readerFontUpBtn').disabled = mobileFocus && !isTextView;
     $('readerFontDownBtn').title = isTextView ? 'Decrease reading font size' : 'Switch to Text view to resize text';
     $('readerFontUpBtn').title = isTextView ? 'Increase reading font size' : 'Switch to Text view to resize text';
+
+    document.querySelectorAll('.pdf-page-stage').forEach((stage) => {
+      stage.style.zoom = mobileFocus ? '1' : '';
+    });
 
     const textContainer = $('readerTextContainer');
     textContainer.style.fontSize = mobileFocus && isTextView
