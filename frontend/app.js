@@ -36,6 +36,7 @@
     library: [],
     selectedFolder: 'all',
     searchQuery: '',
+    librarySort: 'recent',
     uploadDest: 'device',
     activePdf: null,
     numPages: 0,
@@ -300,6 +301,26 @@
       return true;
     });
 
+    const collator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
+    const progressById = new Map();
+    if (state.librarySort === 'progress') {
+      filtered.forEach((item) => {
+        const progress = window.SunoStorage.getProgress(item.id);
+        const totalPages = Number(progress.totalPages) || 0;
+        progressById.set(item.id, totalPages > 0 ? Math.min(1, (Number(progress.page) || 0) / totalPages) : 0);
+      });
+    }
+
+    filtered.sort((a, b) => {
+      if (state.librarySort === 'title') {
+        return collator.compare(a.title || '', b.title || '') || (b.addedAt || 0) - (a.addedAt || 0);
+      }
+      if (state.librarySort === 'progress') {
+        return progressById.get(b.id) - progressById.get(a.id) || (b.addedAt || 0) - (a.addedAt || 0);
+      }
+      return (b.addedAt || 0) - (a.addedAt || 0);
+    });
+
     listEl.innerHTML = '';
     if (!filtered.length) {
       $('emptyLibrary').style.display = 'block';
@@ -347,7 +368,12 @@
             ? `<button class="btn sm" data-save-device="${escapeHtml(item.id)}">📱 Save Offline</button>`
             : ''}
           <button class="btn sm primary" data-open-btn="${escapeHtml(item.id)}">🎧 Listen</button>
-          <button class="btn sm danger" data-delete="${escapeHtml(item.id)}">Delete</button>
+          <details class="pdf-card-menu">
+            <summary aria-label="More actions for ${escapeHtml(item.title)}" title="More actions">⋮</summary>
+            <div class="pdf-card-menu-popover">
+              <button type="button" class="pdf-card-menu-delete" data-delete="${escapeHtml(item.id)}">Delete PDF</button>
+            </div>
+          </details>
         </div>
       `;
 
@@ -364,7 +390,8 @@
         saveDevBtn.addEventListener('click', () => saveCloudItemOffline(item));
       }
 
-      card.querySelector('[data-delete]').addEventListener('click', async () => {
+      card.querySelector('[data-delete]').addEventListener('click', async (event) => {
+        event.stopPropagation();
         if (!confirm(`Delete "${item.title}"?`)) return;
         if (state.activePdf && state.activePdf.id === item.id) {
           window.SunoTTS.stop();
@@ -376,6 +403,7 @@
         showToast('PDF deleted.');
         refreshLibrary();
       });
+      card.querySelector('.pdf-card-menu').addEventListener('click', (event) => event.stopPropagation());
 
       listEl.appendChild(card);
 
@@ -1952,6 +1980,10 @@
       state.searchQuery = e.target.value;
       renderPdfList();
     });
+    $('librarySort').addEventListener('change', (e) => {
+      state.librarySort = e.target.value;
+      renderPdfList();
+    });
     $('refreshLibraryBtn').addEventListener('click', refreshLibrary);
 
     // Reader page navigation
@@ -2226,6 +2258,9 @@
     const isStandalone =
       window.matchMedia('(display-mode: standalone)').matches ||
       window.navigator.standalone === true;
+    const isNativeApp =
+      typeof window.Capacitor?.isNativePlatform === 'function' &&
+      window.Capacitor.isNativePlatform();
 
     const triggerInstall = async () => {
       if (deferredInstallPrompt) {
@@ -2242,7 +2277,10 @@
       }
     };
 
-    if (!isStandalone) {
+    if (isNativeApp) {
+      $('installAppBtn').style.display = 'none';
+      $('installSettingsCard').style.display = 'none';
+    } else if (!isStandalone) {
       $('installAppBtn').style.display = 'inline-flex';
       window.addEventListener('beforeinstallprompt', (e) => {
         e.preventDefault();
@@ -2259,8 +2297,10 @@
       $('settingsInstallBtn').style.display = 'none';
     }
 
-    $('installAppBtn').addEventListener('click', triggerInstall);
-    $('settingsInstallBtn').addEventListener('click', triggerInstall);
+    if (!isNativeApp) {
+      $('installAppBtn').addEventListener('click', triggerInstall);
+      $('settingsInstallBtn').addEventListener('click', triggerInstall);
+    }
 
     // Floating Focus / Full-PDF Toggle Button
     $('focusToggleFab').addEventListener('click', () => {

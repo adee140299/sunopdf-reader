@@ -17,7 +17,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+Devanagari:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css?v=2.18" />
+  <link rel="stylesheet" href="./styles.css?v=2.19" />
 </head>
 <body>
   <!-- Top Header -->
@@ -26,7 +26,7 @@
       <img src="./icons/icon.svg" alt="SunoPDF Logo" />
       <div>
         <div class="brand-title">SunoPDF</div>
-        <div class="brand-sub">Hindi &amp; English Read Aloud</div>
+        <div class="brand-sub">Voice PDF Reader</div>
       </div>
     </div>
     <div class="header-actions">
@@ -63,6 +63,15 @@
 
       <div class="chip-row" id="folderChips">
         <button class="chip active" data-folder="all">All</button>
+      </div>
+
+      <div class="library-sort-row">
+        <label for="librarySort">Sort by</label>
+        <select id="librarySort" class="select" aria-label="Sort PDFs">
+          <option value="recent">Recently added</option>
+          <option value="title">Title (A–Z)</option>
+          <option value="progress">Reading progress</option>
+        </select>
       </div>
 
       <div id="pdfList" class="pdf-list"></div>
@@ -313,10 +322,10 @@
       </div>
 
       <!-- Free Hosting & App Install -->
-      <div class="settings-card">
+      <div class="settings-card" id="installSettingsCard">
         <h3>📲 Install SunoPDF App (Android &amp; iPhone)</h3>
         <p class="settings-desc">
-          Install as a full-screen standalone mobile app on your home screen with offline PDF storage and lock-screen audio controls.
+          Install the web version as a full-screen home-screen app. Native Android and iOS builds are available separately.
         </p>
         <button class="btn primary sm" id="settingsInstallBtn" style="margin-bottom:12px;">📲 Install App on This Device</button>
         <div class="hosting-box">
@@ -325,6 +334,7 @@
           3. <strong>Cloud PDF Storage:</strong> Supabase Storage Free Tier (1 GB free, no card; device storage is always free offline).<br />
           4. <strong>iPhone Safari:</strong> Share button (↑) → <em>Add to Home Screen</em>.
         </div>
+        <p class="hint">Privacy policy: <a href="./privacy.html" target="_blank" rel="noopener">read the current draft</a>. Developer contact details are still required before store submission.</p>
       </div>
     </section>
   </main>
@@ -415,16 +425,28 @@
 
   <!-- Bottom Navigation -->
   <nav class="bottom-nav">
-    <button class="nav-item active" data-view="library">
-      <span class="nav-icon">📚</span>
+    <button class="nav-item active" data-view="library" aria-label="Library">
+      <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v17H6.5A2.5 2.5 0 0 0 4 22z" />
+        <path d="M4 5.5v14A2.5 2.5 0 0 1 6.5 17H20" />
+        <path d="M8 7h8M8 10h8" />
+      </svg>
       <span>Library</span>
     </button>
-    <button class="nav-item" data-view="reader">
-      <span class="nav-icon">🎧</span>
+    <button class="nav-item" data-view="reader" aria-label="Reader">
+      <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M3 13v-2a9 9 0 0 1 18 0v2" />
+        <rect x="3" y="12" width="4" height="8" rx="2" />
+        <rect x="17" y="12" width="4" height="8" rx="2" />
+        <path d="M17 20a5 5 0 0 1-5 2h-1" />
+      </svg>
       <span>Reader</span>
     </button>
-    <button class="nav-item" data-view="settings">
-      <span class="nav-icon">⚙️</span>
+    <button class="nav-item" data-view="settings" aria-label="Settings">
+      <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7z" />
+        <path d="m19.4 15 .1.1a1.8 1.8 0 1 1-2.5 2.5l-.1-.1a1.8 1.8 0 0 0-3 .9v.2a1.8 1.8 0 1 1-3.6 0v-.2a1.8 1.8 0 0 0-3-.9l-.1.1a1.8 1.8 0 1 1-2.5-2.5l.1-.1a1.8 1.8 0 0 0-.9-3h-.2a1.8 1.8 0 1 1 0-3.6h.2a1.8 1.8 0 0 0 .9-3l-.1-.1a1.8 1.8 0 1 1 2.5-2.5l.1.1a1.8 1.8 0 0 0 3-.9v-.2a1.8 1.8 0 1 1 3.6 0v.2a1.8 1.8 0 0 0 3 .9l.1-.1a1.8 1.8 0 1 1 2.5 2.5l-.1.1a1.8 1.8 0 0 0 .9 3h.2a1.8 1.8 0 1 1 0 3.6h-.2a1.8 1.8 0 0 0-.9 3z" />
+      </svg>
       <span>Settings</span>
     </button>
   </nav>
@@ -598,6 +620,6 @@
   <script src="./storage.js?v=2.18"></script>
   <script src="./pdf-engine.js?v=2.18"></script>
   <script src="./tts.js?v=2.18"></script>
-  <script src="./app.js?v=2.18"></script>
+  <script src="./app.js?v=2.19"></script>
 </body>
 </html>

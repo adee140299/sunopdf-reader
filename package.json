@@ -1,0 +1,19 @@
+{
+  "name": "sunopdf-reader",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "check": "node --check frontend/app.js && node --check frontend/pdf-engine.js && node --check frontend/storage.js && node --check frontend/tts.js",
+    "cap:sync": "cap sync",
+    "cap:open:android": "cap open android",
+    "cap:open:ios": "cap open ios"
+  },
+  "dependencies": {
+    "@capacitor/android": "8.7.1",
+    "@capacitor/core": "8.7.1",
+    "@capacitor/ios": "8.7.1"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "8.7.1"
+  }
+}

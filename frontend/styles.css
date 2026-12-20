@@ -226,6 +226,23 @@ html, body {
   color: var(--text);
 }
 
+.library-sort-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin: 0 0 10px;
+  color: var(--text-muted);
+  font-size: 0.76rem;
+}
+
+.library-sort-row select {
+  width: auto;
+  min-width: 164px;
+  padding: 7px 10px;
+  font-size: 0.78rem;
+}
+
 /* PDF Cards */
 .pdf-list {
   display: flex;
@@ -339,9 +356,65 @@ html, body {
 .pdf-card-actions {
   display: flex;
   justify-content: flex-end;
+  align-items: center;
   gap: 8px;
   border-top: 1px solid var(--border);
   padding-top: 10px;
+}
+
+.pdf-card-menu {
+  position: relative;
+}
+
+.pdf-card-menu summary {
+  list-style: none;
+  width: 34px;
+  height: 34px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 1.25rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.pdf-card-menu summary::-webkit-details-marker {
+  display: none;
+}
+
+.pdf-card-menu-popover {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 6px);
+  z-index: 20;
+  min-width: 132px;
+  padding: 5px;
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+
+.pdf-card-menu-delete {
+  width: 100%;
+  padding: 9px 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--danger);
+  text-align: left;
+  font: inherit;
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.pdf-card-menu-delete:hover {
+  background: var(--surface-2);
 }
 
 .btn {
@@ -1356,7 +1429,75 @@ body.theme-light .focus-reader-mode-toggle {
   display: grid;
 }
 
+@media (max-width: 480px) {
+  .stats-row {
+    gap: 7px;
+  }
+
+  .stat-card {
+    padding: 10px 8px;
+    border-radius: 12px;
+  }
+
+  .stat-label {
+    font-size: 0.66rem;
+  }
+
+  .stat-value {
+    font-size: 0.98rem;
+  }
+}
+
 @media (max-width: 360px) {
+  .app-header {
+    gap: 6px;
+    padding-right: 10px;
+    padding-left: 10px;
+  }
+
+  .brand {
+    gap: 7px;
+    min-width: 0;
+  }
+
+  .brand img {
+    width: 31px;
+    height: 31px;
+  }
+
+  .brand-sub {
+    font-size: 0.62rem;
+  }
+
+  .header-actions {
+    gap: 5px;
+  }
+
+  #openUploadBtn {
+    padding: 8px 9px;
+    font-size: 0.76rem;
+  }
+
+  .stats-row {
+    gap: 6px;
+  }
+
+  .stat-card {
+    padding: 9px 7px;
+  }
+
+  .stat-label {
+    font-size: 0.63rem;
+  }
+
+  .stat-value {
+    font-size: 0.92rem;
+  }
+
+  .library-sort-row select {
+    min-width: 148px;
+  }
+
   .reading-time-inline {
     gap: 5px;
     padding: 6px;
@@ -1400,7 +1541,8 @@ body.theme-light .focus-reader-mode-toggle {
 }
 
 .nav-item .nav-icon {
-  font-size: 1.25rem;
+  width: 22px;
+  height: 22px;
 }
 
 .nav-item.active {

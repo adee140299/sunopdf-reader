@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">SunoPDF</string>
+    <string name="title_activity_main">SunoPDF</string>
+    <string name="package_name">com.adee140299.sunopdfreader</string>
+    <string name="custom_url_scheme">com.adee140299.sunopdfreader</string>
+</resources>
