@@ -1,6 +1,6 @@
 /**
  * SunoPDF — App Configuration
- * Users can update Backend URL & Supabase Cloud keys right inside the Settings tab.
+ * Users can update the Natural Voice backend URL right inside the Settings tab.
  * All values persist in localStorage.
  */
 (function (window) {
@@ -17,11 +17,6 @@
   const DEFAULT_SETTINGS = {
     // Auto-uses local backend for Mac testing; uses live Render backend everywhere else!
     ttsBackendUrl: IS_LOCALHOST ? 'http://localhost:8000' : PROD_BACKEND_URL,
-
-    // Optional: Free Supabase Storage (1 GB free, NO credit card required)
-    supabaseUrl: '',
-    supabaseAnonKey: '',
-    supabaseBucket: 'pdfs',
 
     // Voice & Reading Preferences
     voiceEngine: 'natural', // 'natural' (Edge Neural MP3, lock-screen) | 'device' (Offline Web Speech / Robotic)
@@ -43,6 +38,18 @@
       const raw = localStorage.getItem(SETTINGS_KEY);
       if (raw) {
         const merged = Object.assign({}, DEFAULT_SETTINGS, JSON.parse(raw));
+        const hadLegacyCloudSettings = ['supabaseUrl', 'supabaseAnonKey', 'supabaseBucket']
+          .some((key) => Object.prototype.hasOwnProperty.call(merged, key));
+        delete merged.supabaseUrl;
+        delete merged.supabaseAnonKey;
+        delete merged.supabaseBucket;
+        if (hadLegacyCloudSettings) {
+          try {
+            localStorage.setItem(SETTINGS_KEY, JSON.stringify(merged));
+          } catch (e) {
+            console.warn('Could not remove legacy cloud settings from local storage:', e);
+          }
+        }
         // Auto-upgrade empty or localhost URL when opened on hosted HTTPS (phones/tablets)
         if (!IS_LOCALHOST && (!merged.ttsBackendUrl || merged.ttsBackendUrl.includes('localhost') || merged.ttsBackendUrl.includes('127.0.0.1'))) {
           merged.ttsBackendUrl = PROD_BACKEND_URL;
@@ -59,21 +66,12 @@
     const next = Object.assign({}, getSettings(), partial);
     // Normalize trailing slash on URLs
     if (next.ttsBackendUrl) next.ttsBackendUrl = next.ttsBackendUrl.trim().replace(/\/+$/, '');
-    if (next.supabaseUrl) next.supabaseUrl = next.supabaseUrl.trim().replace(/\/+$/, '');
-    if (next.supabaseAnonKey) next.supabaseAnonKey = next.supabaseAnonKey.trim();
-    if (next.supabaseBucket) next.supabaseBucket = next.supabaseBucket.trim() || 'pdfs';
-
     try {
       localStorage.setItem(SETTINGS_KEY, JSON.stringify(next));
     } catch (e) {
       console.warn('Failed to save settings:', e);
     }
     return next;
-  }
-
-  function isCloudConfigured(settings) {
-    const s = settings || getSettings();
-    return Boolean(s.supabaseUrl && s.supabaseAnonKey && s.supabaseBucket);
   }
 
   // Curated fallback voice list (also fetched live from backend /voices when connected)
@@ -106,7 +104,6 @@
     DEFAULT_SETTINGS,
     getSettings,
     saveSettings,
-    isCloudConfigured,
     FALLBACK_NATURAL_VOICES
   };
 })(window);

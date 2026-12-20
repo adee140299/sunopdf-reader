@@ -1591,7 +1591,7 @@ body.theme-light .focus-reader-mode-toggle {
 
 .dest-grid {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: minmax(110px, 140px);
   gap: 8px;
   margin-bottom: 14px;
 }

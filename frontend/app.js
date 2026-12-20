@@ -234,19 +234,13 @@
   /* ---- Library ---- */
   async function refreshLibrary() {
     try {
-      const { items, cloudError } = await window.SunoStorage.getCombinedLibrary();
+      const { items } = await window.SunoStorage.getCombinedLibrary();
       state.library = items;
 
       const deviceBytes = await window.SunoStorage.getDeviceStorageBytes();
       $('statCount').textContent = items.length;
       $('statSize').textContent = window.SunoStorage.formatBytes(deviceBytes);
-      $('statCloud').textContent = window.SunoConfig.isCloudConfigured()
-        ? (cloudError ? 'Err' : 'On')
-        : 'Off';
-
-      if (cloudError) {
-        showToast(`Cloud sync note: ${cloudError}`, 4000);
-      }
+      $('statCloud').textContent = 'Local only';
 
       renderFolderChips();
       renderPdfList();
@@ -361,12 +355,6 @@
           </div>
         </div>
         <div class="pdf-card-actions">
-          ${item.storedOnDevice && !item.storedInCloud && window.SunoConfig.isCloudConfigured()
-            ? `<button class="btn sm" data-upload-cloud="${escapeHtml(item.id)}">☁️ Sync</button>`
-            : ''}
-          ${!item.storedOnDevice && item.storedInCloud
-            ? `<button class="btn sm" data-save-device="${escapeHtml(item.id)}">📱 Save Offline</button>`
-            : ''}
           <button class="btn sm primary" data-open-btn="${escapeHtml(item.id)}">🎧 Listen</button>
           <details class="pdf-card-menu">
             <summary aria-label="More actions for ${escapeHtml(item.title)}" title="More actions">⋮</summary>
@@ -379,16 +367,6 @@
 
       card.querySelector('[data-open]').addEventListener('click', () => openPdfItem(item));
       card.querySelector('[data-open-btn]').addEventListener('click', () => openPdfItem(item));
-
-      const syncBtn = card.querySelector('[data-upload-cloud]');
-      if (syncBtn) {
-        syncBtn.addEventListener('click', () => syncItemToCloud(item));
-      }
-
-      const saveDevBtn = card.querySelector('[data-save-device]');
-      if (saveDevBtn) {
-        saveDevBtn.addEventListener('click', () => saveCloudItemOffline(item));
-      }
 
       card.querySelector('[data-delete]').addEventListener('click', async (event) => {
         event.stopPropagation();
@@ -439,32 +417,6 @@
       console.warn('Cover backfill warning:', e);
     } finally {
       coverInFlight.delete(item.id);
-    }
-  }
-
-  async function syncItemToCloud(item) {
-    try {
-      showToast('Uploading PDF to Cloud...');
-      const buf = await window.SunoStorage.getDevicePdfBuffer(item.id);
-      if (!buf) throw new Error('Local PDF not found.');
-      const { cloudPath } = await window.SunoStorage.uploadCloudPdf(item, buf.slice(0));
-      await window.SunoStorage.updateDevicePdfMeta(item.id, { cloudPath, storedInCloud: true });
-      showToast('Synced to Supabase Cloud! ☁️');
-      refreshLibrary();
-    } catch (err) {
-      showToast(err.message || 'Cloud sync failed.', 4000);
-    }
-  }
-
-  async function saveCloudItemOffline(item) {
-    try {
-      showToast('Downloading for offline use...');
-      const buf = await window.SunoStorage.downloadCloudPdfBuffer(item.cloudPath);
-      await window.SunoStorage.saveDevicePdf(item, buf);
-      showToast('Saved on device for offline listening! 📱');
-      refreshLibrary();
-    } catch (err) {
-      showToast(err.message || 'Download failed.', 4000);
     }
   }
 
@@ -1862,9 +1814,6 @@
     $('settingSmartFilter').value = String(s.smartFilter !== false);
     $('settingAutoHideSec').value = String(s.autoHideControlsSec !== undefined ? s.autoHideControlsSec : 5);
     $('settingBackendUrl').value = s.ttsBackendUrl;
-    $('settingSupabaseUrl').value = s.supabaseUrl;
-    $('settingSupabaseKey').value = s.supabaseAnonKey;
-    $('settingSupabaseBucket').value = s.supabaseBucket;
     syncPlayerControls();
   }
 
@@ -1920,9 +1869,7 @@
 
     // Storage destination picker
     const destHints = {
-      device: 'Stored safely on this phone/browser via IndexedDB (100% offline & free).',
-      cloud: 'Uploaded to your free Supabase Cloud bucket (access from Android & iPhone).',
-      both: 'Saved both on this device (offline) AND synced to Supabase Cloud.'
+      device: 'Saved only on this device. Cloud sync is disabled for privacy.'
     };
     document.querySelectorAll('#destGrid .dest-option').forEach((opt) => {
       opt.addEventListener('click', () => {
@@ -1946,11 +1893,6 @@
       e.preventDefault();
       const file = $('pdfFileInput').files[0];
       if (!file) return;
-
-      if ((state.uploadDest === 'cloud' || state.uploadDest === 'both') && !window.SunoConfig.isCloudConfigured()) {
-        showToast('Add your free Supabase URL & Key in Settings first (or choose Device).', 4000);
-        return;
-      }
 
       const btn = $('uploadSubmitBtn');
       btn.disabled = true;
@@ -2241,16 +2183,6 @@
     $('testBackendBtn').addEventListener('click', () => {
       saveVoiceAndBackend();
       testBackend();
-    });
-
-    $('saveCloudBtn').addEventListener('click', () => {
-      window.SunoConfig.saveSettings({
-        supabaseUrl: $('settingSupabaseUrl').value,
-        supabaseAnonKey: $('settingSupabaseKey').value,
-        supabaseBucket: $('settingSupabaseBucket').value || 'pdfs'
-      });
-      showToast('Cloud storage config saved! ☁️');
-      refreshLibrary();
     });
 
     // Smart App Install Flow (1-tap Android/Desktop Chrome + iPhone Safari guide)

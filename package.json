@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "scripts": {
-    "check": "node --check frontend/app.js && node --check frontend/pdf-engine.js && node --check frontend/storage.js && node --check frontend/tts.js",
+    "check": "node --check frontend/app.js && node --check frontend/pdf-engine.js && node --check frontend/pdfjs-loader.mjs && node --check frontend/storage.js && node --check frontend/tts.js",
     "cap:sync": "cap sync",
     "cap:open:android": "cap open android",
     "cap:open:ios": "cap open ios"
@@ -11,7 +11,9 @@
   "dependencies": {
     "@capacitor/android": "8.7.1",
     "@capacitor/core": "8.7.1",
-    "@capacitor/ios": "8.7.1"
+    "@capacitor/ios": "8.7.1",
+    "pdfjs-dist": "4.10.38",
+    "tesseract.js": "5.1.1"
   },
   "devDependencies": {
     "@capacitor/cli": "8.7.1"

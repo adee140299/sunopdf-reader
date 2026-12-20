@@ -17,7 +17,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+Devanagari:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css?v=2.19" />
+  <link rel="stylesheet" href="./styles.css?v=2.20" />
 </head>
 <body>
   <!-- Top Header -->
@@ -51,7 +51,7 @@
           <div class="stat-value" id="statSize">0 KB</div>
         </div>
         <div class="stat-card">
-          <div class="stat-label">Cloud Sync</div>
+          <div class="stat-label">PDF Storage</div>
           <div class="stat-value" id="statCloud">Off</div>
         </div>
       </div>
@@ -283,6 +283,7 @@
           Paste your free <strong>Render.com</strong> backend URL (from <code>backend/</code> folder).
           Uses Microsoft Edge Neural Voices for ₹0 with no credit card.
         </p>
+        <p class="hint">Natural Voice sends the PDF text being read to this backend. Use only a server you trust; Device Voice stays on this device.</p>
 
         <div class="field">
           <label for="settingBackendUrl">Backend API URL</label>
@@ -298,27 +299,13 @@
         </div>
       </div>
 
-      <!-- Optional Cloud Storage -->
+      <!-- Cloud storage is disabled until authenticated per-user access is available. -->
       <div class="settings-card">
-        <h3>☁️ Cloud PDF Storage (Optional — Supabase Free)</h3>
+        <h3>☁️ Cloud PDF sync is paused</h3>
         <p class="settings-desc">
-          Leave blank to store PDFs 100% on your device (IndexedDB). Add a free <strong>Supabase</strong> project
-          to get <strong>1 GB free cloud storage</strong> (no credit card required) synced across Android &amp; iPhone.
+          PDFs are stored on this device only. Cloud sync will stay unavailable until accounts and private per-user access are supported.
+          Previously uploaded PDFs are not deleted; manage or remove those copies from your own cloud storage account.
         </p>
-
-        <div class="field">
-          <label for="settingSupabaseUrl">Supabase Project URL</label>
-          <input type="url" id="settingSupabaseUrl" class="input" placeholder="https://xxxxx.supabase.co" />
-        </div>
-        <div class="field">
-          <label for="settingSupabaseKey">Supabase Anon Public Key</label>
-          <input type="password" id="settingSupabaseKey" class="input" placeholder="eyJhbGciOi..." />
-        </div>
-        <div class="field">
-          <label for="settingSupabaseBucket">Storage Bucket Name</label>
-          <input type="text" id="settingSupabaseBucket" class="input" placeholder="pdfs" />
-        </div>
-        <button class="btn primary sm" id="saveCloudBtn">Save Cloud Config</button>
       </div>
 
       <!-- Free Hosting & App Install -->
@@ -331,7 +318,7 @@
         <div class="hosting-box">
           1. <strong>Frontend (Mobile App PWA):</strong> GitHub Pages / Cloudflare Pages (Free forever, HTTPS).<br />
           2. <strong>Natural Voice Backend:</strong> Render.com Free Web Service (No card, auto-warms on open).<br />
-          3. <strong>Cloud PDF Storage:</strong> Supabase Storage Free Tier (1 GB free, no card; device storage is always free offline).<br />
+          3. <strong>PDF storage:</strong> PDFs stay on this device. Cloud sync is currently paused for privacy.<br />
           4. <strong>iPhone Safari:</strong> Share button (↑) → <em>Add to Home Screen</em>.
         </div>
         <p class="hint">Privacy policy: <a href="./privacy.html" target="_blank" rel="noopener">read the current draft</a>. Developer contact details are still required before store submission.</p>
@@ -480,16 +467,8 @@
               <span class="dest-emoji">📱</span>
               Device<br /><small style="font-weight:400;">Offline</small>
             </div>
-            <div class="dest-option" data-dest="cloud">
-              <span class="dest-emoji">☁️</span>
-              Cloud<br /><small style="font-weight:400;">Sync</small>
-            </div>
-            <div class="dest-option" data-dest="both">
-              <span class="dest-emoji">🔄</span>
-              Both<br /><small style="font-weight:400;">Safe Backup</small>
-            </div>
           </div>
-          <div class="hint" id="destHint">Stored safely on this phone/browser via IndexedDB (works offline).</div>
+          <div class="hint" id="destHint">Stored on this device via IndexedDB. Cloud sync is currently disabled for privacy.</div>
         </div>
         <button type="submit" class="btn primary" style="width:100%; padding:12px;" id="uploadSubmitBtn">
           Save &amp; Add PDF
@@ -613,13 +592,13 @@
 
   <div class="toast-container" id="toastContainer"></div>
 
-  <!-- PDF.js & Tesseract.js OCR (Free CDN builds for Android & iOS Safari) -->
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
-  <script src="./config.js?v=2.18"></script>
-  <script src="./storage.js?v=2.18"></script>
-  <script src="./pdf-engine.js?v=2.18"></script>
+  <!-- Pinned PDF/OCR JavaScript runtimes are served locally. OCR language data may be downloaded on demand. -->
+  <script type="module" src="./pdfjs-loader.mjs?v=2.20"></script>
+  <script src="./vendor/tesseract/tesseract.min.js"></script>
+  <script src="./config.js?v=2.20"></script>
+  <script src="./storage.js?v=2.20"></script>
+  <script src="./pdf-engine.js?v=2.20"></script>
   <script src="./tts.js?v=2.18"></script>
-  <script src="./app.js?v=2.19"></script>
+  <script src="./app.js?v=2.20"></script>
 </body>
 </html>

@@ -21,17 +21,17 @@
   <p class="draft"><strong>Draft for review:</strong> Replace the developer contact placeholder and confirm the service providers and retention practices before using this page for a store submission.</p>
 
   <h2>PDFs and reading progress</h2>
-  <p>PDFs, bookmarks, settings, and reading progress are stored on your device by default. If you choose Cloud or Both when adding a PDF, the PDF is sent to the Supabase Storage project whose URL and key you configure. That project is operated under its owner's privacy policy and access rules. You can remove a local PDF in the app; cloud copies must also be deleted from the configured cloud project.</p>
+  <p>PDFs, bookmarks, settings, OCR results, and reading progress are stored on your device. The current release does not upload, list, download, or delete PDFs in cloud storage. Older copies you previously uploaded to a cloud provider remain there until you remove them directly from that provider.</p>
 
   <h2>Read-aloud and text processing</h2>
-  <p>When Natural Voice is used, SunoPDF sends extracted PDF text to the configured text-to-speech backend to create audio. The default backend is hosted on Render and uses an online speech service. The text is transmitted over HTTPS. Do not send confidential or sensitive documents through Natural Voice. Device Voice uses the device's speech feature instead.</p>
-  <p>Scanned-page OCR is performed in the app using downloaded OCR code and language data. When you request word meaning or translation, the selected word or text may be sent to the external dictionary or translation service used for that request.</p>
+  <p>When Natural Voice is used, SunoPDF sends the extracted text being read to the configured text-to-speech backend to create audio. The default backend is hosted on Render and uses an online speech service. The text is transmitted over HTTPS. Do not send confidential or sensitive documents through Natural Voice. Device Voice uses the device's speech feature instead.</p>
+  <p>Scanned-page OCR is performed on your device. The app downloads OCR language data from jsDelivr when required; the PDF page image and recognized text are not sent to the OCR data host. When you request a translation, the selected text may be sent to Google Translate or MyMemory. English word definitions may be requested from DictionaryAPI.dev.</p>
 
   <h2>Network and service providers</h2>
-  <p>The app contacts its configured speech backend, and optionally the Supabase project you configure. It may also request web fonts, PDF/OCR libraries, and dictionary or translation results. Those services may receive standard connection data such as your IP address under their own privacy policies. SunoPDF does not provide account registration in the current version.</p>
+  <p>The PDF.js and Tesseract JavaScript engines are bundled with the app. It may contact the configured speech backend, jsDelivr for OCR language data, Google Fonts, Google Translate, MyMemory, and DictionaryAPI.dev. Those external services may receive standard connection data such as your IP address under their own privacy policies. SunoPDF does not provide account registration or cloud PDF sync in the current version.</p>
 
   <h2>Data retention and deletion</h2>
-  <p>Local data remains on your device until you delete it or clear the app's storage. Cloud data remains in the Supabase project until it is deleted there. Speech and dictionary providers may handle requests according to their own retention policies; check their current terms before sending sensitive content.</p>
+  <p>Local data remains on your device until you delete it or clear the app's storage. Previously uploaded cloud copies must be deleted directly from the cloud provider. Speech and dictionary providers may handle requests according to their own retention policies; check their current terms before sending sensitive content.</p>
 
   <h2>Children and contact</h2>
   <p>SunoPDF is a general-purpose PDF reader and is not designed to collect personal information from children. For privacy questions or requests, contact: <strong>[Add developer contact email before publishing]</strong>.</p>

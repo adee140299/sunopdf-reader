@@ -1,6 +1,6 @@
 # SunoPDF — Free Voice PDF Reader (Hindi & English + Multi-Language)
 
-Microsoft Edge browser jaisa **Read Aloud PDF Reader** — jo **Android & iPhone** dono par chalta hai, **screen OFF / lock hone par bhi audio chalata hai** (Natural MP3 Mode), **Natural + Device/Robotic dono voices** deta hai, aur **Device + Cloud dono me PDFs store** karne deta hai.
+Microsoft Edge browser jaisa **Read Aloud PDF Reader** — jo **Android & iPhone** dono par chalta hai, **screen OFF / lock hone par bhi audio chalata hai** (Natural MP3 Mode), **Natural + Device/Robotic dono voices** deta hai, aur PDFs ko device par locally store karta hai.
 
 ---
 
@@ -12,9 +12,6 @@ Microsoft Edge browser jaisa **Read Aloud PDF Reader** — jo **Android & iPhone
 | **Natural Voice Backend (`backend/`)** | **Render.com** (Free Web Service) | 512 MB RAM; 15 min idle ke baad sleep hota hai (~30–60s wake time) | **No** |
 | **Alternative Backend** | **Hugging Face Spaces** (Docker) | `backend/Dockerfile` included; 48 hr idle sleep | **No** |
 | **Device PDF Storage** | **IndexedDB** (built-in) | Phone ke free storage par offline PDFs save hoti hain | **No** |
-| **Cloud PDF Storage (Optional)** | **Supabase Storage** | **1 GB free** storage, 5 GB/month egress (7 din zero activity par auto-pause) | **No** |
-
-> **Important Note:** Firebase Storage ab **Blaze plan (card required)** maangta hai, isliye 100% free bina card setup ke liye **Supabase Storage** use kiya gaya hai.
 
 ---
 
@@ -25,7 +22,7 @@ Microsoft Edge browser jaisa **Read Aloud PDF Reader** — jo **Android & iPhone
   - **Device / Robotic (Offline TTS):** Built-in phone `speechSynthesis`, instant start, 100% offline.
 - **Screen OFF / Lock Screen Playback:** Natural Voice Mode real `<audio>` MP3 + **Media Session API** use karta hai (Play / Pause / Next / Prev / Seek ±15s lock screen par dikhte hain). Book title, SunoPDF artwork, and remaining-time metadata are supplied to the system player; Android/iOS still control the native lock-screen layout. **Continuous Page Audio** mode iPhone Safari ko lock screen par pause hone se bachata hai.
 - **Auto-Detect Mixed Hindi + English:** Devanagari (`अ-ह`) sentences apne aap Hindi Neural voice se aur English sentences English Neural voice se padhe jaate hain.
-- **Hybrid PDF Storage:** Upload karte waqt choose karein — **Device (Offline)**, **Cloud (Supabase Sync)**, ya **Both**.
+- **Local PDF Storage:** PDFs device ke IndexedDB mein rehti hain aur offline available hoti hain. Cloud sync is paused until authenticated, per-user access can be enforced.
 - **Library Tools:** Search and folder filters, sort by recently added/title/reading progress, compact mobile layout, and a safer overflow menu for delete.
 - **Reader Extras:** Active sentence highlighting, click any sentence to start reading, **auto-resume** last page & sentence, bookmarks, in-PDF search, speed control (`0.75x` – `2.0x`), sleep timer, dark/light theme, Kindle-style estimated time left for the page, next chapter (when the PDF has chapter bookmarks), and whole book at the selected speed. Mobile full-screen keeps PDF pages fitted to screen width; A−/A+ font controls appear only in reflowed Text view. The dismissible time card auto-hides after 7 seconds.
 
@@ -48,8 +45,10 @@ voicepdf-reader/
 └── frontend/
     ├── index.html            # Mobile-first PWA UI (Library / Reader / Settings)
     ├── styles.css            # Dark & Light theme, Hindi font support
-    ├── config.js             # Backend URL & Supabase keys (editable in UI)
-    ├── storage.js            # IndexedDB + Supabase Storage REST client
+    ├── config.js             # Voice backend URL and reader preferences
+    ├── storage.js            # Local IndexedDB PDF storage
+    ├── pdfjs-loader.mjs     # Locally bundled PDF.js module loader
+    ├── vendor/               # Pinned, locally served PDF.js and OCR runtimes
     ├── pdf-engine.js         # PDF.js text extractor + Hindi/English splitter
     ├── tts.js                # Dual engine (Natural MP3 + Device TTS + Media Session)
     ├── app.js                # Main app controller
@@ -77,12 +76,9 @@ Create a new GitHub repo (e.g. `sunopdf-reader`) and push this folder to `main`.
 - **Cloudflare Pages / Vercel:** Connect repo → Root / Output directory: `frontend` → No build command needed.
 - You will get a free HTTPS URL like `https://yourname.github.io/sunopdf-reader/`.
 
-### 4. (Optional) Enable Free Cloud PDF Sync on Supabase
-1. Create a free project at [supabase.com](https://supabase.com) (no card required).
-2. Create a private `pdfs` bucket and configure Supabase Auth with per-user Storage policies before using it with other people.
-3. Copy **Project URL** and **Anon Public Key** from **Project Settings → API** and paste them inside **SunoPDF → Settings → Cloud PDF Storage**.
+### 4. PDF Storage
 
-> **Do not use blanket anonymous read/upload/update/delete policies in a public release.** The current app lets each user configure their own Supabase project; it does not provide app accounts or enforce per-user cloud ownership itself.
+PDFs are stored on the current device only. Cloud PDF sync is intentionally disabled because this app does not yet authenticate users or enforce per-user access policies. Previously uploaded files are not deleted by the app; remove them directly from the cloud account where they were stored.
 
 ### 5. Install on Android & iPhone
 - Open your hosted HTTPS frontend URL on your phone.
@@ -140,6 +136,6 @@ The native projects include SunoPDF launcher art and an iOS audio background cap
 
 ## Store Submission Readiness
 
-The privacy page at `frontend/privacy.html` is a draft. Replace its developer-contact placeholder and verify the backend, speech provider, Supabase, translation, and retention disclosures before publishing it as the public Privacy Policy URL. Complete Google Play Data safety and Apple privacy disclosures from the final production configuration.
+The privacy page at `frontend/privacy.html` is a draft. Replace its developer-contact placeholder and verify the backend, speech provider, OCR-data host, translation, and retention disclosures before publishing it as the public Privacy Policy URL. Complete Google Play Data safety and Apple privacy disclosures from the final production configuration.
 
 Store submission still needs developer-owned work: signed release credentials, store accounts, screenshots and listing text, age/content ratings, account verification, and the platform-specific testing/review steps. Do not bundle copyrighted books unless you own the rights or have permission. The current demo is synthetic sample text.

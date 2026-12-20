@@ -10,7 +10,7 @@
 (function (window) {
   'use strict';
 
-  const PDFJS_WORKER_URL = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+  const PDFJS_WORKER_URL = new URL('./vendor/pdfjs/pdf.worker.min.mjs', document.baseURI).href;
 
   let activeDoc = null;
   let activePdfId = null;
@@ -765,6 +765,8 @@
 
     activeOcrProgressCb && activeOcrProgressCb({ status: `Loading ${lang} OCR model (first time only)...`, progress: 0.08 });
     ocrWorker = await Tesseract.createWorker(lang, 1, {
+      workerPath: new URL('./vendor/tesseract/worker.min.js', document.baseURI).href,
+      corePath: new URL('./vendor/tesseract/tesseract-core-lstm.wasm.js', document.baseURI).href,
       logger: (m) => {
         if (!activeOcrProgressCb || !m) return;
         const pct = typeof m.progress === 'number' ? m.progress : 0;

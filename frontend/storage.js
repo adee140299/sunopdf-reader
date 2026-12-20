@@ -90,28 +90,6 @@
     } catch (e) {}
   }
 
-  function makeSafeFileName(id, name) {
-    const clean = (name || 'document.pdf')
-      .replace(/[^a-zA-Z0-9._-]+/g, '_')
-      .replace(/_+/g, '_');
-    const finalName = clean.toLowerCase().endsWith('.pdf') ? clean : `${clean}.pdf`;
-    return `${id}__${finalName}`;
-  }
-
-  function parseCloudObjectName(objectName) {
-    const idx = objectName.indexOf('__');
-    if (idx > 0) {
-      return {
-        id: objectName.slice(0, idx),
-        title: objectName.slice(idx + 2).replace(/\.pdf$/i, '').replace(/_/g, ' ')
-      };
-    }
-    return {
-      id: `cloud_${objectName}`,
-      title: objectName.replace(/\.pdf$/i, '').replace(/_/g, ' ')
-    };
-  }
-
   /* ---- Reading Progress & Bookmarks (lightweight localStorage) ---- */
   function getAllProgress() {
     try {
@@ -253,144 +231,23 @@
     return list.reduce((acc, item) => acc + (Number(item.size) || 0), 0);
   }
 
-  /* ---- Optional Supabase Cloud Storage (REST API, 1 GB Free, No Card) ---- */
-  function supabaseHeaders(settings, extra) {
-    return Object.assign(
-      {
-        apikey: settings.supabaseAnonKey,
-        Authorization: `Bearer ${settings.supabaseAnonKey}`
-      },
-      extra || {}
-    );
-  }
-
-  async function uploadCloudPdf(meta, arrayBuffer) {
-    const settings = window.SunoConfig.getSettings();
-    if (!window.SunoConfig.isCloudConfigured(settings)) {
-      throw new Error('Cloud storage (Supabase) is not configured yet. Add URL & Key in Settings.');
-    }
-
-    const cloudPath = meta.cloudPath || makeSafeFileName(meta.id, meta.title || meta.fileName);
-    const url = `${settings.supabaseUrl}/storage/v1/object/${encodeURIComponent(settings.supabaseBucket)}/${encodeURIComponent(cloudPath)}`;
-
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: supabaseHeaders(settings, {
-        'Content-Type': 'application/pdf',
-        'x-upsert': 'true'
-      }),
-      body: arrayBuffer
-    });
-
-    if (!res.ok) {
-      const errText = await res.text().catch(() => res.statusText);
-      throw new Error(`Cloud upload failed (${res.status}): ${errText}`);
-    }
-
-    return { cloudPath };
-  }
-
-  async function listCloudPdfs() {
-    const settings = window.SunoConfig.getSettings();
-    if (!window.SunoConfig.isCloudConfigured(settings)) {
-      return [];
-    }
-
-    const url = `${settings.supabaseUrl}/storage/v1/object/list/${encodeURIComponent(settings.supabaseBucket)}`;
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: supabaseHeaders(settings, { 'Content-Type': 'application/json' }),
-      body: JSON.stringify({
-        prefix: '',
-        limit: 200,
-        offset: 0,
-        sortBy: { column: 'created_at', order: 'desc' }
-      })
-    });
-
-    if (!res.ok) {
-      const errText = await res.text().catch(() => res.statusText);
-      throw new Error(`Cloud list failed (${res.status}): ${errText}`);
-    }
-
-    const files = await res.json();
-    return (files || [])
-      .filter((f) => f && f.name && f.name.toLowerCase().endsWith('.pdf'))
-      .map((f) => {
-        const parsed = parseCloudObjectName(f.name);
-        return {
-          id: parsed.id,
-          title: parsed.title,
-          fileName: f.name,
-          cloudPath: f.name,
-          folder: 'Cloud',
-          size: (f.metadata && f.metadata.size) || 0,
-          addedAt: f.created_at ? new Date(f.created_at).getTime() : Date.now(),
-          storedInCloud: true,
-          storedOnDevice: false
-        };
-      });
-  }
-
-  async function downloadCloudPdfBuffer(cloudPath) {
-    const settings = window.SunoConfig.getSettings();
-    if (!window.SunoConfig.isCloudConfigured(settings)) {
-      throw new Error('Cloud storage is not configured.');
-    }
-    const url = `${settings.supabaseUrl}/storage/v1/object/${encodeURIComponent(settings.supabaseBucket)}/${encodeURIComponent(cloudPath)}`;
-    const res = await fetch(url, {
-      method: 'GET',
-      headers: supabaseHeaders(settings)
-    });
-    if (!res.ok) {
-      throw new Error(`Cloud download failed (${res.status})`);
-    }
-    return res.arrayBuffer();
-  }
-
-  async function deleteCloudPdf(cloudPath) {
-    const settings = window.SunoConfig.getSettings();
-    if (!window.SunoConfig.isCloudConfigured(settings)) return false;
-
-    const url = `${settings.supabaseUrl}/storage/v1/object/${encodeURIComponent(settings.supabaseBucket)}`;
-    const res = await fetch(url, {
-      method: 'DELETE',
-      headers: supabaseHeaders(settings, { 'Content-Type': 'application/json' }),
-      body: JSON.stringify({ prefixes: [cloudPath] })
-    });
-    return res.ok;
-  }
-
-  /* ---- Unified Merged Library ---- */
+  /* ---- Local Device Library ---- */
   async function getCombinedLibrary() {
     const deviceItems = await listDevicePdfs();
-    const map = new Map();
-    deviceItems.forEach((item) => map.set(item.id, Object.assign({}, item, { storedInCloud: Boolean(item.cloudPath) })));
-
-    let cloudError = null;
-    if (window.SunoConfig.isCloudConfigured()) {
-      try {
-        const cloudItems = await listCloudPdfs();
-        cloudItems.forEach((ci) => {
-          if (map.has(ci.id)) {
-            const existing = map.get(ci.id);
-            existing.storedInCloud = true;
-            existing.cloudPath = ci.cloudPath;
-          } else {
-            map.set(ci.id, ci);
-          }
-        });
-      } catch (err) {
-        cloudError = err.message;
-      }
-    }
-
-    const items = Array.from(map.values()).sort((a, b) => (b.addedAt || 0) - (a.addedAt || 0));
-    return { items, cloudError };
+    const items = deviceItems.map((item) => Object.assign({}, item, {
+      cloudPath: '',
+      storedInCloud: false,
+      storedOnDevice: true
+    }));
+    return { items, cloudError: null };
   }
 
   async function savePdf(file, options) {
     const opts = Object.assign({ destination: 'device', folder: 'General', title: '' }, options || {});
+    if (opts.destination !== 'device') {
+      throw new Error('Cloud PDF storage is disabled. Choose Device to save this PDF locally.');
+    }
+
     const arrayBuffer = await file.arrayBuffer();
     const id = `pdf_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     const title = (opts.title || file.name.replace(/\.pdf$/i, '')).trim() || 'Untitled PDF';
@@ -413,18 +270,7 @@
       storedInCloud: false
     };
 
-    if (opts.destination === 'cloud' || opts.destination === 'both') {
-      const { cloudPath } = await uploadCloudPdf(meta, arrayBuffer.slice(0));
-      meta.cloudPath = cloudPath;
-      meta.storedInCloud = true;
-    }
-
-    if (opts.destination === 'device' || opts.destination === 'both') {
-      await saveDevicePdf(meta, arrayBuffer.slice(0));
-      meta.storedOnDevice = true;
-    }
-
-    return meta;
+    return saveDevicePdf(meta, arrayBuffer.slice(0));
   }
 
   async function loadPdfBuffer(item) {
@@ -432,11 +278,7 @@
       const localBuf = await getDevicePdfBuffer(item.id);
       if (localBuf) return localBuf;
     }
-    if (item.cloudPath) {
-      const cloudBuf = await downloadCloudPdfBuffer(item.cloudPath);
-      return cloudBuf;
-    }
-    throw new Error('PDF file not found on device or cloud.');
+    throw new Error('PDF is not available on this device. Cloud sync is currently disabled.');
   }
 
   async function deletePdf(item) {
@@ -444,13 +286,6 @@
       await deleteDevicePdf(item.id);
     }
     await clearOcrCacheForPdf(item.id);
-    if (item.storedInCloud && item.cloudPath) {
-      try {
-        await deleteCloudPdf(item.cloudPath);
-      } catch (e) {
-        console.warn('Cloud delete warning:', e);
-      }
-    }
   }
 
   function formatBytes(bytes) {
@@ -468,8 +303,6 @@
     getDevicePdfBuffer,
     getDevicePdfMeta,
     updateDevicePdfMeta,
-    uploadCloudPdf,
-    downloadCloudPdfBuffer,
     getCombinedLibrary,
     getDeviceStorageBytes,
     getProgress,

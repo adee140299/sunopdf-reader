@@ -2,7 +2,7 @@
  * SunoPDF Service Worker — Network-First for app files, offline fallback for shell.
  * Never caches TTS MP3 streams blindly so audio stays fresh and low-memory.
  */
-const CACHE_NAME = 'sunopdf-v2.19';
+const CACHE_NAME = 'sunopdf-v2.20';
 const APP_SHELL = [
   './',
   './index.html',
@@ -12,8 +12,15 @@ const APP_SHELL = [
   './pdf-engine.js',
   './tts.js',
   './app.js',
+  './pdfjs-loader.mjs',
   './manifest.json',
   './privacy.html',
+  './vendor/pdfjs/pdf.min.mjs',
+  './vendor/pdfjs/pdf.worker.min.mjs',
+  './vendor/tesseract/tesseract.min.js',
+  './vendor/tesseract/worker.min.js',
+  './vendor/tesseract/tesseract-core-lstm.wasm.js',
+  './vendor/tesseract/tesseract-core-lstm.wasm',
   './icons/icon.svg',
   './icons/icon-192.png',
   './icons/icon-512.png',
@@ -41,8 +48,8 @@ self.addEventListener('fetch', (event) => {
   if (req.method !== 'GET') return;
 
   const url = new URL(req.url);
-  // Skip TTS audio endpoints and Supabase API calls
-  if (url.pathname.includes('/tts') || url.hostname.includes('supabase.co')) {
+  // Skip TTS audio endpoints
+  if (url.pathname.includes('/tts')) {
     return;
   }
 
