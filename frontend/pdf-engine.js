@@ -29,23 +29,55 @@
   }
 
   /**
-   * Fast single-pass grayscale + contrast stretch on offscreen canvas (<5ms).
-   * Makes Hindi & English OCR faster and cleaner on lower resolution renders.
+   * Gentle anti-aliased grayscale pass for OCR.
+   * IMPORTANT: Do NOT aggressively threshold to pure black/white — thin Hindi Devanagari
+   * matras (ि, ी, ु, ू, े, ै, ं, ँ) and top bars vanish under hard thresholding!
    */
   function enhanceCanvasForFastOcr(ctx, width, height) {
     try {
       const imgData = ctx.getImageData(0, 0, width, height);
       const d = imgData.data;
       for (let i = 0; i < d.length; i += 4) {
-        const lum = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
-        // Push light backgrounds to white and dark ink crisply to black
-        const v = lum > 175 ? 255 : lum < 95 ? 0 : Math.round((lum - 95) * (255 / 80));
+        const lum = Math.round(0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]);
+        // Only brighten near-white paper background; keep ink & anti-aliased matra edges intact
+        const v = lum > 232 ? 255 : Math.max(0, Math.min(255, Math.round((lum - 18) * 1.08)));
         d[i] = v;
         d[i + 1] = v;
         d[i + 2] = v;
       }
       ctx.putImageData(imgData, 0, 0);
     } catch (e) {}
+  }
+
+  const DEVANAGARI_COMBINING_START_RE = /^[\u0900-\u0903\u093A-\u094F\u0951-\u0957\u0962-\u0963]/;
+  const DEVANAGARI_HALANT_END_RE = /\u094D$/;
+
+  /**
+   * Normalize extracted / OCR Hindi text so edge-tts & device TTS pronounce every word naturally:
+   *  - NFC normalize (combines nukta letters क़, ख़, ज़, ड़, ढ़, फ़)
+   *  - Remove stray spaces inside Devanagari words (before matras/halant/anusvara, after halant)
+   *  - Fix visual-order short-i matra (िक -> कि) produced by some Hindi PDFs
+   *  - Convert OCR pipe `|` after Devanagari into Hindi purna viram `।` for natural pauses
+   */
+  function normalizeHindiText(raw) {
+    if (!raw) return '';
+    let s = String(raw).normalize('NFC');
+    if (!/[\u0900-\u097F]/.test(s)) {
+      return s.replace(/\s+/g, ' ').trim();
+    }
+    s = s
+      // 1. Fix visual-order short-i matra (ि) stuck BEFORE a consonant at word start FIRST (िक -> कि, िमत्र -> मित्र)!
+      .replace(/(^|[\s([{"'“‘।,])\u093F([\u0915-\u0939](?:\u093C)?)/g, '$1$2\u093F')
+      // 2. Then remove accidental spaces inserted before combining matras/anusvara/halant
+      .replace(/\s+([\u0900-\u0903\u093A-\u094F\u0951-\u0957\u0962-\u0963])/g, '$1')
+      .replace(/\u094D\s+/g, '\u094D')
+      // 3. OCR often reads Hindi danda `।` as ASCII `|` between/after Devanagari words
+      .replace(/([\u0900-\u097F])\s*\|/g, '$1।')
+      .replace(/\|(?=\s|$)/g, '।')
+      .replace(/--+/g, '—')
+      .replace(/\s+/g, ' ')
+      .trim();
+    return s;
   }
 
   function cancelAllRenders() {
@@ -286,8 +318,13 @@
       }
     }
 
-    // 2. Statistical gibberish check (works even when font names are anonymized as F1, F2...)
+    // 2. Statistical gibberish & broken PUA font check (works even when font names are anonymized as F1, F2...)
     const joined = (rawLines || []).map((l) => l.text).join(' ');
+    // Private Use Area glyphs or replacement chars indicate broken non-Unicode Hindi font mapping
+    const puaCount = (joined.match(/[\uE000-\uF8FF\uFFFD]/g) || []).length;
+    if (puaCount >= 6 && puaCount >= joined.replace(/\s/g, '').length * 0.08) {
+      return true;
+    }
     // If real Unicode Devanagari is already present, encoding is fine!
     const devanagariChars = (joined.match(/[\u0900-\u097F]/g) || []).length;
     const latinWords = (joined.match(/[A-Za-z;]{2,}/g) || []);
@@ -426,7 +463,17 @@
           const prevItem = itemIndex > 0 ? segItems[itemIndex - 1] : null;
           const dropCapPrefix = prevItem && isDropCap(prevItem) && Array.from(prevItem.str.trim()).length === 1;
           const spaceThreshold = dropCapPrefix ? medianH * 0.8 : it.height * 0.14;
-          if (text && prevEnd !== null && it.x - prevEnd > spaceThreshold && !text.endsWith(' ') && !it.str.startsWith(' ')) {
+          const isDevanagariGlue =
+            DEVANAGARI_COMBINING_START_RE.test(it.str) ||
+            DEVANAGARI_HALANT_END_RE.test(text);
+          if (
+            text &&
+            !isDevanagariGlue &&
+            prevEnd !== null &&
+            it.x - prevEnd > spaceThreshold &&
+            !text.endsWith(' ') &&
+            !it.str.startsWith(' ')
+          ) {
             text += ' ';
           }
           const itemWidth = Math.max(2, it.xEnd - it.x);
@@ -448,7 +495,7 @@
           if (it.xEnd > maxX) maxX = it.xEnd;
         }
 
-        const cleaned = text.replace(/\s+/g, ' ').trim();
+        const cleaned = normalizeHindiText(text);
         if (!cleaned) continue;
 
         const normalItems = segItems.filter((item) => !isDropCap(item));
@@ -731,7 +778,8 @@
     });
     try {
       await ocrWorker.setParameters({
-        tessedit_pageseg_mode: '3' // fast automatic page segmentation
+        tessedit_pageseg_mode: '3', // automatic layout segmentation
+        preserve_interword_spaces: '1'
       });
     } catch (e) {}
     ocrWorkerLang = lang;
@@ -739,18 +787,20 @@
   }
 
   /**
-   * Run FAST OCR on a scanned / photo-based PDF page and return exact line + word bounding boxes.
-   * Lower optimal scale (1.4x / max 1500px) + grayscale contrast boost gives ~2-3x faster speed.
+   * Run high-accuracy OCR on scanned / legacy-font Hindi & English PDF pages.
+   * Preserves thin Devanagari matras using soft grayscale + higher optimal scale.
    */
   async function runOcrOnPage(pageNum, lang, onProgress) {
     if (!activeDoc) throw new Error('No PDF opened.');
     const safePage = Math.max(1, Math.min(activeDoc.numPages, pageNum));
-    const useLang = lang || (window.SunoConfig && window.SunoConfig.getSettings().ocrLang) || 'eng+hin';
+    const rawLang = lang || (window.SunoConfig && window.SunoConfig.getSettings().ocrLang) || 'eng+hin';
+    // In Tesseract 5 LSTM, putting `hin` first prioritizes Devanagari matras & danda `।` accurately
+    const tesseractLang = rawLang === 'eng+hin' ? 'hin+eng' : rawLang;
 
     const page = await activeDoc.getPage(safePage);
     const baseVp = page.getViewport({ scale: 1.0 });
-    const desiredScale = 1.4;
-    const maxDim = 1500;
+    const desiredScale = tesseractLang.includes('hin') ? 2.0 : 1.6;
+    const maxDim = tesseractLang.includes('hin') ? 2000 : 1700;
     const safeScale = Math.min(desiredScale, maxDim / Math.max(baseVp.width, baseVp.height, 1));
     const vp = page.getViewport({ scale: safeScale });
 
@@ -765,7 +815,7 @@
     await page.render({ canvasContext: ctx, viewport: vp }).promise;
     enhanceCanvasForFastOcr(ctx, offCanvas.width, offCanvas.height);
 
-    const worker = await getOcrWorker(useLang, onProgress);
+    const worker = await getOcrWorker(tesseractLang, onProgress);
     const { data } = await worker.recognize(offCanvas);
     activeOcrProgressCb = null;
 
@@ -775,7 +825,7 @@
     const rawWords = Array.isArray(data.words) ? data.words : [];
 
     (data.lines || []).forEach((line) => {
-      const txt = (line.text || '').replace(/\s+/g, ' ').trim();
+      const txt = normalizeHindiText(line.text || '');
       if (!txt || txt.length < 2) return;
       if (typeof line.confidence === 'number' && line.confidence < 25 && txt.length < 4) return;
       const b = line.bbox || { x0: 0, y0: 0, x1: w, y1: 0 };
@@ -839,12 +889,12 @@
       isLikelyScanned: true,
       isEmptyOrImageOnly: cleanedOcrLines.length === 0,
       fromOcr: true,
-      ocrLang: useLang
+      ocrLang: rawLang
     };
 
     pageDataCache.set(`${safePage}`, result);
     if (activePdfId && orderedOcrLines.length && window.SunoStorage && window.SunoStorage.saveOcrCache) {
-      await window.SunoStorage.saveOcrCache(activePdfId, safePage, useLang, { lines: orderedOcrLines });
+      await window.SunoStorage.saveOcrCache(activePdfId, safePage, rawLang, { lines: orderedOcrLines });
     }
 
     return result;

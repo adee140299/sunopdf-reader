@@ -36,14 +36,14 @@
     return dbPromise;
   }
 
-  /* ---- OCR Cache (so scanned PDF pages scan once and load instantaneously after) ---- */
+  /* ---- OCR Cache v2 (invalidates old hard-thresholded Hindi OCR caches automatically!) ---- */
   async function getOcrCache(pdfId, pageNum, lang) {
     if (!pdfId) return null;
     try {
       const db = await openDB();
       return await new Promise((resolve) => {
         const tx = db.transaction(STORE_OCR, 'readonly');
-        const req = tx.objectStore(STORE_OCR).get(`${pdfId}::${pageNum}::${lang}`);
+        const req = tx.objectStore(STORE_OCR).get(`${pdfId}::${pageNum}::${lang}::hq2`);
         req.onsuccess = () => resolve(req.result ? req.result.data : null);
         req.onerror = () => resolve(null);
       });
@@ -59,7 +59,7 @@
       await new Promise((resolve) => {
         const tx = db.transaction(STORE_OCR, 'readwrite');
         tx.objectStore(STORE_OCR).put({
-          key: `${pdfId}::${pageNum}::${lang}`,
+          key: `${pdfId}::${pageNum}::${lang}::hq2`,
           pdfId,
           pageNum,
           lang,

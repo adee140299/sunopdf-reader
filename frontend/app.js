@@ -1867,6 +1867,15 @@
     });
   }
 
+  function syncPlayerBarHeightVar() {
+    const bar = $('playerBar');
+    if (!bar) return;
+    const h = Math.round(bar.getBoundingClientRect().height || 0);
+    if (h > 40) {
+      document.documentElement.style.setProperty('--actual-player-h', `${h}px`);
+    }
+  }
+
   /* ---- Init ---- */
   function init() {
     loadSettingsToUI();
@@ -1874,6 +1883,11 @@
     bindEvents();
     populateVoiceOptions();
     refreshLibrary();
+    syncPlayerBarHeightVar();
+    if ('ResizeObserver' in window && $('playerBar')) {
+      new ResizeObserver(syncPlayerBarHeightVar).observe($('playerBar'));
+    }
+    window.addEventListener('resize', syncPlayerBarHeightVar);
     // Silently wake/warm the voice server right when the app opens!
     if (window.SunoTTS && typeof window.SunoTTS.warmUpBackend === 'function') {
       window.SunoTTS.warmUpBackend();
