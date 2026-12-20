@@ -915,9 +915,17 @@
     if (hours >= 24) {
       const days = Math.floor(hours / 24);
       const remainingHours = hours % 24;
-      return remainingHours ? `~${days}d ${remainingHours}h` : `~${days}d`;
+      return remainingHours ? `~${days} days ${remainingHours} hr` : `~${days} days`;
     }
-    return remainingMinutes ? `~${hours}h ${remainingMinutes}m` : `~${hours}h`;
+    return remainingMinutes ? `~${hours} hr ${remainingMinutes} min` : `~${hours} hr`;
+  }
+
+  function formatLockScreenTime(time) {
+    return time
+      .replace(' days', 'd')
+      .replace(' day', 'd')
+      .replace(' hr', 'h')
+      .replace(' min', 'm');
   }
 
   function getCurrentPageWordsRemaining() {
@@ -973,6 +981,11 @@
     ['chapterTimeInline', 'chapterTimeFocus'].forEach((id) => { $(id).textContent = chapterTime; });
     ['bookTimeInline', 'bookTimeFocus'].forEach((id) => { $(id).textContent = bookTime; });
     ['chapterLabelInline', 'chapterLabelFocus'].forEach((id) => { $(id).textContent = chapterLabel; });
+    $('readingSpeedFocus').textContent = `${speed}x`;
+    $('readingTimeBar').setAttribute(
+      'aria-label',
+      `Estimated remaining time at ${speed}x: page ${pageTime}, ${chapterLabel.toLowerCase()} ${chapterTime}, book ${bookTime}`
+    );
     $('readingTimeInline').setAttribute(
       'aria-label',
       `At ${speed}x speed: page left ${pageTime}, ${chapterLabel.toLowerCase()} ${chapterTime}, book left ${bookTime}`
@@ -980,9 +993,9 @@
 
     const lockSubtitle = [
       `P${state.currentPage}/${state.numPages}`,
-      `Pg ${pageTime}`,
-      wordsToChapterEnd === null ? '' : `Ch ${chapterTime}`,
-      `Bk ${bookTime}`
+      `Pg ${formatLockScreenTime(pageTime)}`,
+      wordsToChapterEnd === null ? '' : `Ch ${formatLockScreenTime(chapterTime)}`,
+      `Bk ${formatLockScreenTime(bookTime)}`
     ].filter(Boolean).join(' • ');
     state.lockSubtitle = lockSubtitle;
     window.SunoTTS.setLockSubtitle(state.lockSubtitle);
@@ -1031,6 +1044,7 @@
 
   function highlightWord(pageNum, lineIdx, wordIdx) {
     state.activeWordIndex = wordIdx;
+    updateReadingTimeEstimates();
 
     // O(1) instant swap — zero querySelectorAll lag on mobile!
     if (lastWordPdfEl) {

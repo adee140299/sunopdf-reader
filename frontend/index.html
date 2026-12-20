@@ -340,9 +340,18 @@
         </div>
       </div>
       <div class="reading-time-inline" id="readingTimeInline" aria-label="Estimated reading time remaining">
-        <div><span>Page left</span><strong id="pageTimeInline">—</strong></div>
-        <div><span id="chapterLabelInline">Chapter</span><strong id="chapterTimeInline">—</strong></div>
-        <div><span>Book left</span><strong id="bookTimeInline">—</strong></div>
+        <div class="reading-time-metric">
+          <span class="reading-time-label">Page left</span>
+          <strong id="pageTimeInline">—</strong>
+        </div>
+        <div class="reading-time-metric">
+          <span class="reading-time-label" id="chapterLabelInline">Chapter</span>
+          <strong id="chapterTimeInline">—</strong>
+        </div>
+        <div class="reading-time-metric">
+          <span class="reading-time-label">Book left</span>
+          <strong id="bookTimeInline">—</strong>
+        </div>
       </div>
       <div class="player-controls">
         <button class="ctrl-pill" id="speedCycleBtn" title="Change Speed">1.0x</button>
@@ -358,11 +367,29 @@
 
   <!-- Reading estimates replace the live sentence caption in Full-PDF Focus Mode. -->
   <div class="reading-time-bar" id="readingTimeBar" aria-label="Estimated time remaining at current speed">
-    <div class="reading-time-heading">Time left at current speed</div>
+    <div class="reading-time-header">
+      <div class="reading-time-title">
+        <span class="reading-time-mark" aria-hidden="true">◷</span>
+        <span>
+          <strong>Time remaining</strong>
+          <small>Based on your reading speed</small>
+        </span>
+      </div>
+      <span class="reading-speed-badge" id="readingSpeedFocus">1x</span>
+    </div>
     <div class="reading-time-grid">
-      <div><span>Page</span><strong id="pageTimeFocus">—</strong></div>
-      <div><span id="chapterLabelFocus">Chapter</span><strong id="chapterTimeFocus">—</strong></div>
-      <div><span>Book</span><strong id="bookTimeFocus">—</strong></div>
+      <div class="reading-time-metric">
+        <span class="reading-time-label">Page left</span>
+        <strong id="pageTimeFocus">—</strong>
+      </div>
+      <div class="reading-time-metric">
+        <span class="reading-time-label" id="chapterLabelFocus">Chapter</span>
+        <strong id="chapterTimeFocus">—</strong>
+      </div>
+      <div class="reading-time-metric">
+        <span class="reading-time-label">Book left</span>
+        <strong id="bookTimeFocus">—</strong>
+      </div>
     </div>
   </div>
 
