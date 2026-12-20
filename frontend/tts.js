@@ -41,13 +41,47 @@
   let lastBackendOkAt = 0;
   let chunkSessionToken = 0;
   let syncRafId = null;
+  let bgMetaTimerId = null;
   let activeTickFn = null;
+  let activeWordTimings = null;
+  let activeSegTimings = null;
 
   function stopSyncLoop() {
     if (syncRafId !== null) {
       cancelAnimationFrame(syncRafId);
       syncRafId = null;
     }
+    if (bgMetaTimerId !== null) {
+      clearInterval(bgMetaTimerId);
+      bgMetaTimerId = null;
+    }
+  }
+
+  function startBgMetaUpdater() {
+    if (bgMetaTimerId !== null) clearInterval(bgMetaTimerId);
+    // When phone screen is locked, rAF is paused -> lightweight 1s timer keeps Lock Screen live line updated!
+    bgMetaTimerId = setInterval(() => {
+      if (!isPlaying || isPaused || audioEl.paused || currentEngineActive !== 'natural') {
+        clearInterval(bgMetaTimerId);
+        bgMetaTimerId = null;
+        return;
+      }
+      if (!document.hidden) return;
+      const tNow = audioEl.currentTime || 0;
+      const activeW = activeWordTimings && activeWordTimings.length
+        ? findActiveWordFast(tNow, activeWordTimings)
+        : null;
+      const nextSeg = activeW
+        ? activeW.seg
+        : (activeSegTimings && activeSegTimings.length
+            ? findActiveSegmentByTime(tNow, activeSegTimings, currentIndex)
+            : currentIndex);
+      if (nextSeg !== currentIndex) {
+        currentIndex = nextSeg;
+        updateMediaSessionMetadata(currentSentences[currentIndex]);
+        updateMediaSessionPositionState();
+      }
+    }, 1000);
   }
 
   /**
@@ -224,14 +258,15 @@
     updateMediaSessionPlaybackState();
   }
 
-  /* ---- Media Session API (Lock Screen & Notification Controls) ---- */
-  function updateMediaSessionMetadata() {
+  /* ---- Media Session API (Rich Lock Screen & Notification Controls) ---- */
+  function updateMediaSessionMetadata(liveLineText) {
     if (!('mediaSession' in navigator)) return;
     try {
+      const lineSnippet = (liveLineText || currentSentences[currentIndex] || '').trim().slice(0, 90);
       navigator.mediaSession.metadata = new MediaMetadata({
-        title: currentMeta.title || 'SunoPDF Document',
-        artist: `Page ${currentMeta.pageNum} of ${currentMeta.totalPages} • SunoPDF`,
-        album: 'Voice PDF Reader',
+        title: lineSnippet || currentMeta.title || 'SunoPDF Document',
+        artist: `${currentMeta.title || 'SunoPDF'} • Page ${currentMeta.pageNum} / ${currentMeta.totalPages}`,
+        album: 'SunoPDF Voice Reader',
         artwork: [
           { src: './icons/icon-192.png', sizes: '192x192', type: 'image/png' },
           { src: './icons/icon-512.png', sizes: '512x512', type: 'image/png' }
@@ -267,6 +302,12 @@
           audioEl.currentTime = Math.min(audioEl.duration, audioEl.currentTime + 15);
         } else {
           nextSentence();
+        }
+      });
+      navigator.mediaSession.setActionHandler('seekto', (details) => {
+        if (currentEngineActive === 'natural' && details && typeof details.seekTime === 'number' && Number.isFinite(audioEl.duration)) {
+          audioEl.currentTime = Math.max(0, Math.min(audioEl.duration, details.seekTime));
+          updateMediaSessionPositionState();
         }
       });
     } catch (e) {
@@ -462,6 +503,8 @@
     audioEl.playbackRate = 1.0;
     audioEl.ontimeupdate = null;
     stopSyncLoop();
+    activeWordTimings = wordTimings;
+    activeSegTimings = timings;
 
     const AUDIO_LEAD_SEC = 0.06;
     const tickHighlight = () => {
@@ -477,6 +520,8 @@
       if (activeW) {
         if (activeW.seg !== currentIndex) {
           currentIndex = activeW.seg;
+          updateMediaSessionMetadata(currentSentences[currentIndex]);
+          updateMediaSessionPositionState();
           callbacks.onSentenceChange(currentIndex);
         }
         if (activeW.w !== currentWordIndex) {
@@ -490,6 +535,8 @@
         if (nextIdx !== currentIndex) {
           currentIndex = nextIdx;
           currentWordIndex = 0;
+          updateMediaSessionMetadata(currentSentences[currentIndex]);
+          updateMediaSessionPositionState();
           callbacks.onSentenceChange(currentIndex);
         }
       }
@@ -534,9 +581,10 @@
     if (!document.hidden) {
       syncRafId = requestAnimationFrame(tickHighlight);
     }
+    startBgMetaUpdater();
 
     callbacks.onStatus('Playing Natural Voice • Safe to lock screen 🔒');
-    updateMediaSessionMetadata();
+    updateMediaSessionMetadata(currentSentences[currentIndex]);
     emitState();
 
     if (playPromise && typeof playPromise.then === 'function') {
@@ -852,9 +900,10 @@
       if (audioEl.src) {
         audioEl.play()
           .then(() => {
-            if (activeTickFn && !syncRafId) {
+            if (activeTickFn && !syncRafId && !document.hidden) {
               syncRafId = requestAnimationFrame(activeTickFn);
             }
+            startBgMetaUpdater();
           })
           .catch(() => {
             play(currentSentences, currentIndex, currentMeta);
@@ -964,6 +1013,8 @@
           syncRafId = requestAnimationFrame(activeTickFn);
         }
         updateMediaSessionPositionState();
+      } else if (document.hidden && isPlaying && !isPaused && currentEngineActive === 'natural') {
+        startBgMetaUpdater();
       }
     });
   }

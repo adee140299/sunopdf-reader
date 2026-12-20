@@ -1026,6 +1026,52 @@ body.focus-mode .focus-toggle-fab:hover {
   opacity: 1;
 }
 
+/* Sleek Floating Live-Line Caption Bar (shows exact current line + skyblue active word in Focus Mode!) */
+.live-caption-bar {
+  position: fixed;
+  left: 12px;
+  right: 118px;
+  bottom: max(18px, calc(env(safe-area-inset-bottom) + 14px));
+  z-index: 64;
+  display: none;
+  background: rgba(15, 23, 42, 0.86);
+  color: #f1f5f9;
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  border-radius: 14px;
+  padding: 9px 12px;
+  font-size: 0.88rem;
+  line-height: 1.45;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  max-height: 68px;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+body.theme-light .live-caption-bar {
+  background: rgba(255, 255, 255, 0.92);
+  color: #0f172a;
+  border-color: rgba(15, 23, 42, 0.14);
+}
+
+body.focus-mode.reader-is-active .live-caption-bar.has-text {
+  display: block;
+}
+
+.caption-word {
+  display: inline;
+  padding: 0 2px;
+  border-radius: 3px;
+}
+
+.caption-word.active {
+  background: rgba(56, 189, 248, 0.45);
+  border: none;
+  box-shadow: none;
+  font-weight: 600;
+}
+
 .nav-item {
   appearance: none;
   background: none;

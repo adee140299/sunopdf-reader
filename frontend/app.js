@@ -393,6 +393,14 @@
     lastWordPdfEl = null;
     lastWordTxtEl = null;
     lastLineTxtEl = null;
+    lastCaptionLineKey = '';
+    lastCaptionWordEl = null;
+    captionWordEls = [];
+    const capBar = $('liveCaptionBar');
+    if (capBar) {
+      capBar.classList.remove('has-text');
+      capBar.innerHTML = '';
+    }
   }
 
   async function openPdfItem(item) {
@@ -888,10 +896,56 @@
   let lastWordPdfEl = null;
   let lastWordTxtEl = null;
   let lastLineTxtEl = null;
+  let lastCaptionLineKey = '';
+  let lastCaptionWordEl = null;
+  let captionWordEls = [];
+
+  function updateLiveCaptionLine(pageNum, lineIdx, wordIdx = 0) {
+    const bar = $('liveCaptionBar');
+    if (!bar) return;
+    const text = (state.currentSentences && state.currentSentences[lineIdx]) || '';
+    const lineKey = `${pageNum}:${lineIdx}:${text.length}`;
+    if (!text) {
+      bar.classList.remove('has-text');
+      bar.innerHTML = '';
+      lastCaptionLineKey = '';
+      captionWordEls = [];
+      lastCaptionWordEl = null;
+      return;
+    }
+
+    if (lineKey !== lastCaptionLineKey) {
+      lastCaptionLineKey = lineKey;
+      lastCaptionWordEl = null;
+      captionWordEls = [];
+      bar.innerHTML = '';
+      const tokens = text.split(/\s+/).filter(Boolean);
+      tokens.forEach((tok, i) => {
+        const sp = document.createElement('span');
+        sp.className = 'caption-word';
+        sp.textContent = tok;
+        bar.appendChild(sp);
+        bar.appendChild(document.createTextNode(' '));
+        captionWordEls.push(sp);
+      });
+      bar.classList.add('has-text');
+    }
+
+    if (lastCaptionWordEl) {
+      lastCaptionWordEl.classList.remove('active');
+      lastCaptionWordEl = null;
+    }
+    const targetWord = captionWordEls[wordIdx];
+    if (targetWord) {
+      targetWord.classList.add('active');
+      lastCaptionWordEl = targetWord;
+    }
+  }
 
   function highlightSentence(idx, scroll = true) {
     const p = state.currentPage;
     state.activeSentenceIndex = idx;
+    updateLiveCaptionLine(p, idx, state.activeWordIndex);
 
     // On mobile full-screen single-page mode, do NOT yank the page around on every line
     const isMobilePdfFocus =
@@ -931,6 +985,7 @@
 
   function highlightWord(pageNum, lineIdx, wordIdx) {
     state.activeWordIndex = wordIdx;
+    updateLiveCaptionLine(pageNum, lineIdx, wordIdx);
 
     // O(1) instant swap — zero querySelectorAll lag on mobile!
     if (lastWordPdfEl) {
