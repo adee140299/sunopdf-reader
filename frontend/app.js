@@ -7,6 +7,7 @@
 
   const SPEED_STEPS = [0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
   const ESTIMATED_WORDS_PER_MINUTE = 155;
+  const READING_TIME_AUTO_HIDE_MS = 7000;
 
   const DEMO_DOC = {
     id: 'demo_bilingual_v1',
@@ -47,6 +48,8 @@
     averageWordsPerPage: 0,
     chapters: [],
     lockSubtitle: '',
+    focusZoom: 1.25,
+    readingTimeHideTimer: null,
     pagesData: new Map(),      // pageNum -> pageData
     renderedPages: new Set(),  // pageNums whose PDF canvas is rendered
     isOcrRunning: false,
@@ -105,6 +108,46 @@
     }
   }
 
+  function clearReadingTimeHideTimer() {
+    if (state.readingTimeHideTimer) {
+      clearTimeout(state.readingTimeHideTimer);
+      state.readingTimeHideTimer = null;
+    }
+  }
+
+  function setReadingTimePanelHidden(hidden) {
+    document.body.classList.toggle('reading-time-hidden', Boolean(hidden));
+  }
+
+  function scheduleReadingTimePanelHide() {
+    clearReadingTimeHideTimer();
+    if (!state.focusMode || window.innerWidth > 768) return;
+    state.readingTimeHideTimer = setTimeout(() => {
+      setReadingTimePanelHidden(true);
+      state.readingTimeHideTimer = null;
+    }, READING_TIME_AUTO_HIDE_MS);
+  }
+
+  function applyFocusFontScale() {
+    const mobileFocus = state.focusMode && window.innerWidth <= 768;
+    const scale = mobileFocus ? state.focusZoom : 1;
+    $('readerFontScale').textContent = `${Math.round(scale * 100)}%`;
+
+    document.querySelectorAll('.pdf-page-stage').forEach((stage) => {
+      stage.style.zoom = mobileFocus ? String(scale) : '';
+    });
+
+    const textContainer = $('readerTextContainer');
+    textContainer.style.fontSize = mobileFocus && textContainer.style.display !== 'none'
+      ? `${1.03 * scale}rem`
+      : '';
+  }
+
+  function changeFocusFontScale(delta) {
+    state.focusZoom = Math.max(1, Math.min(1.6, Math.round((state.focusZoom + delta) * 100) / 100));
+    applyFocusFontScale();
+  }
+
   function setFocusMode(enabled) {
     const prev = state.focusMode;
     state.focusMode = Boolean(enabled);
@@ -113,6 +156,10 @@
     const label = $('focusToggleLabel');
     if (icon) icon.textContent = state.focusMode ? '⌃' : '⛶';
     if (label) label.textContent = state.focusMode ? 'Controls' : 'Full PDF';
+    applyFocusFontScale();
+    clearReadingTimeHideTimer();
+    setReadingTimePanelHidden(false);
+    if (state.focusMode) scheduleReadingTimePanelHide();
     if (prev !== state.focusMode && state.activePdf && state.view === 'reader') {
       requestAnimationFrame(() => scrollToPage(state.currentPage, 'auto'));
     }
@@ -513,6 +560,7 @@
     $('viewTextModeBtn').classList.toggle('active', viewMode === 'text');
     $('pdfCanvasWrapper').style.display = !isDemo && viewMode === 'pdf' ? 'flex' : 'none';
     $('readerTextContainer').style.display = isDemo || viewMode === 'text' ? 'block' : 'none';
+    applyFocusFontScale();
   }
 
   function buildContinuousPdfStack() {
@@ -647,6 +695,7 @@
       if (size) {
         stage.style.aspectRatio = `${size.cssWidth} / ${size.cssHeight}`;
       }
+      applyFocusFontScale();
       if (ph) ph.style.display = 'none';
 
       const pageData = await ensurePageDataLoaded(pageNum);
@@ -1777,6 +1826,16 @@
         clearAutoHideTimer();
       }
     });
+    $('readingTimeCloseBtn').addEventListener('click', () => {
+      clearReadingTimeHideTimer();
+      setReadingTimePanelHidden(true);
+    });
+    $('readingTimeRestoreBtn').addEventListener('click', () => {
+      setReadingTimePanelHidden(false);
+      scheduleReadingTimePanelHide();
+    });
+    $('readerFontDownBtn').addEventListener('click', () => changeFocusFontScale(-0.1));
+    $('readerFontUpBtn').addEventListener('click', () => changeFocusFontScale(0.1));
 
     // Reset auto-hide countdown when user interacts with player or header
     ['pointerdown', 'touchstart', 'click'].forEach((evName) => {

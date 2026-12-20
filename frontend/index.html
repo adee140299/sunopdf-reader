@@ -375,7 +375,10 @@
           <small>Based on your reading speed</small>
         </span>
       </div>
-      <span class="reading-speed-badge" id="readingSpeedFocus">1x</span>
+      <div class="reading-time-actions">
+        <span class="reading-speed-badge" id="readingSpeedFocus">1x</span>
+        <button type="button" class="reading-time-close" id="readingTimeCloseBtn" aria-label="Hide time remaining">×</button>
+      </div>
     </div>
     <div class="reading-time-grid">
       <div class="reading-time-metric">
@@ -391,6 +394,16 @@
         <strong id="bookTimeFocus">—</strong>
       </div>
     </div>
+  </div>
+
+  <button type="button" class="reading-time-restore" id="readingTimeRestoreBtn" aria-label="Show time remaining">
+    <span aria-hidden="true">◷</span> Time left
+  </button>
+
+  <div class="focus-reader-tools" id="focusReaderTools" aria-label="Fullscreen reading size">
+    <button type="button" id="readerFontDownBtn" aria-label="Decrease reading font size">A−</button>
+    <span id="readerFontScale">125%</span>
+    <button type="button" id="readerFontUpBtn" aria-label="Increase reading font size">A+</button>
   </div>
 
   <!-- Floating Toggle Button for Full-PDF Focus Mode -->
