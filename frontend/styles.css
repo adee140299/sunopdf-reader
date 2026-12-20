@@ -771,6 +771,32 @@ html, body {
   margin: 0 auto;
 }
 
+.reading-time-inline {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0 0 9px;
+  color: var(--text-muted);
+}
+
+.reading-time-inline > div {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.reading-time-inline span {
+  font-size: 0.62rem;
+  white-space: nowrap;
+}
+
+.reading-time-inline strong {
+  color: var(--text);
+  font-size: 0.74rem;
+  white-space: nowrap;
+}
+
 .player-status-row {
   display: flex;
   justify-content: space-between;
@@ -1026,50 +1052,95 @@ body.focus-mode .focus-toggle-fab:hover {
   opacity: 1;
 }
 
-/* Sleek Floating Live-Line Caption Bar (shows exact current line + skyblue active word in Focus Mode!) */
-.live-caption-bar {
+/* Reading estimates replace the live sentence caption in Full-PDF Focus Mode. */
+.reading-time-bar {
   position: fixed;
   left: 12px;
   right: 118px;
   bottom: max(18px, calc(env(safe-area-inset-bottom) + 14px));
   z-index: 64;
   display: none;
+  flex-direction: column;
+  gap: 5px;
   background: rgba(15, 23, 42, 0.86);
   color: #f1f5f9;
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
   border: 1px solid rgba(148, 163, 184, 0.25);
   border-radius: 14px;
-  padding: 9px 12px;
-  font-size: 0.88rem;
-  line-height: 1.45;
+  padding: 8px 11px;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
-  max-height: 68px;
-  overflow: hidden;
   pointer-events: none;
 }
 
-body.theme-light .live-caption-bar {
+.reading-time-heading {
+  color: #cbd5e1;
+  font-size: 0.64rem;
+  font-weight: 600;
+}
+
+.reading-time-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.reading-time-grid > div {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.reading-time-grid span {
+  color: #cbd5e1;
+  font-size: 0.62rem;
+  white-space: nowrap;
+}
+
+.reading-time-grid strong {
+  color: #f8fafc;
+  font-size: 0.76rem;
+  white-space: nowrap;
+}
+
+body.theme-light .reading-time-bar {
   background: rgba(255, 255, 255, 0.92);
   color: #0f172a;
   border-color: rgba(15, 23, 42, 0.14);
 }
 
-body.focus-mode.reader-is-active .live-caption-bar.has-text {
-  display: block;
+body.theme-light .reading-time-heading,
+body.theme-light .reading-time-grid span {
+  color: #475569;
 }
 
-.caption-word {
-  display: inline;
-  padding: 0 2px;
-  border-radius: 3px;
+body.theme-light .reading-time-grid strong {
+  color: #0f172a;
 }
 
-.caption-word.active {
-  background: rgba(56, 189, 248, 0.45);
-  border: none;
-  box-shadow: none;
-  font-weight: 600;
+body.focus-mode.reader-is-active .reading-time-bar {
+  display: flex;
+}
+
+.reader-is-active .reading-time-inline {
+  display: grid;
+}
+
+@media (max-width: 360px) {
+  .reading-time-inline {
+    gap: 4px;
+  }
+
+  .reading-time-inline span,
+  .reading-time-grid span {
+    font-size: 0.58rem;
+  }
+
+  .reading-time-inline strong,
+  .reading-time-grid strong {
+    font-size: 0.68rem;
+  }
 }
 
 .nav-item {
@@ -1337,10 +1408,19 @@ body.theme-light .toast {
     opacity: 0.9;
   }
 
-  body.focus-mode.reader-is-active .live-caption-bar {
+  body.focus-mode.reader-is-active .reading-time-bar {
     background: rgba(15, 23, 42, 0.9);
     color: #f8fafc;
     border-color: rgba(15, 23, 42, 0.12);
+  }
+
+  body.focus-mode.reader-is-active .reading-time-heading,
+  body.focus-mode.reader-is-active .reading-time-grid span {
+    color: #cbd5e1;
+  }
+
+  body.focus-mode.reader-is-active .reading-time-grid strong {
+    color: #f8fafc;
   }
 
   body.focus-mode.reader-is-active .reader-surface {

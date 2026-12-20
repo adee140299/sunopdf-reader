@@ -888,6 +888,76 @@
     }
   }
 
+  /**
+   * Estimate average words per page across the book (fast sample of up to 8 pages, <150ms)
+   * so Amazon Kindle-style "Book left" reading time updates accurately at any speed.
+   */
+  async function estimateBookWordsPerPage() {
+    if (!activeDoc) return 240;
+    const total = activeDoc.numPages;
+    const step = Math.max(1, Math.floor(total / 8));
+    const samples = [];
+    for (let p = 1; p <= total && samples.length < 8; p += step) samples.push(p);
+
+    let totalWords = 0;
+    let countedPages = 0;
+    for (const p of samples) {
+      try {
+        const pd = await extractPage(p);
+        const words = (pd.sentences || []).join(' ').trim().split(/\s+/).filter(Boolean).length;
+        if (words >= 15) {
+          totalWords += words;
+          countedPages += 1;
+        }
+      } catch (e) {}
+    }
+    return countedPages > 0 ? Math.round(totalWords / countedPages) : 240;
+  }
+
+  /**
+   * Read PDF Table of Contents / Chapters outline (`[{ title, page }]`) if embedded in the PDF.
+   * Returns sorted chapter start pages or [] when the PDF has no outline bookmarks.
+   */
+  async function getChapters() {
+    if (!activeDoc || typeof activeDoc.getOutline !== 'function') return [];
+    try {
+      const outline = await activeDoc.getOutline();
+      if (!outline || !outline.length) return [];
+      const chapters = [];
+      const walk = async (items) => {
+        for (const it of items) {
+          if (it.dest) {
+            try {
+              const dest = typeof it.dest === 'string' ? await activeDoc.getDestination(it.dest) : it.dest;
+              if (Array.isArray(dest) && dest[0]) {
+                const idx = await activeDoc.getPageIndex(dest[0]);
+                const pageNum = idx + 1;
+                if (pageNum >= 1 && pageNum <= activeDoc.numPages) {
+                  chapters.push({ title: String(it.title || '').trim(), page: pageNum });
+                }
+              }
+            } catch (e) {}
+          }
+          if (Array.isArray(it.items) && it.items.length) {
+            await walk(it.items);
+          }
+        }
+      };
+      await walk(outline);
+      // Deduplicate and sort by page number
+      const seen = new Set();
+      return chapters
+        .sort((a, b) => a.page - b.page)
+        .filter((c) => {
+          if (seen.has(c.page)) return false;
+          seen.add(c.page);
+          return true;
+        });
+    } catch (e) {
+      return [];
+    }
+  }
+
   function clearPageCache() {
     pageDataCache.clear();
   }
@@ -900,6 +970,8 @@
     extractPage,
     runOcrOnPage,
     isMostlyScannedDocument,
+    estimateBookWordsPerPage,
+    getChapters,
     clearPageCache,
     generateCoverThumbnail,
     detectLanguage,

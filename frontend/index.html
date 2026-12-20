@@ -339,6 +339,11 @@
           <button type="button" id="toggleDeviceBtn">Device</button>
         </div>
       </div>
+      <div class="reading-time-inline" id="readingTimeInline" aria-label="Estimated reading time remaining">
+        <div><span>Page left</span><strong id="pageTimeInline">—</strong></div>
+        <div><span id="chapterLabelInline">Chapter</span><strong id="chapterTimeInline">—</strong></div>
+        <div><span>Book left</span><strong id="bookTimeInline">—</strong></div>
+      </div>
       <div class="player-controls">
         <button class="ctrl-pill" id="speedCycleBtn" title="Change Speed">1.0x</button>
         <div class="player-center">
@@ -351,8 +356,15 @@
     </div>
   </div>
 
-  <!-- Sleek Live-Line Caption Bar (only visible in Full-PDF Focus Mode while reading) -->
-  <div class="live-caption-bar" id="liveCaptionBar" aria-live="polite"></div>
+  <!-- Reading estimates replace the live sentence caption in Full-PDF Focus Mode. -->
+  <div class="reading-time-bar" id="readingTimeBar" aria-label="Estimated time remaining at current speed">
+    <div class="reading-time-heading">Time left at current speed</div>
+    <div class="reading-time-grid">
+      <div><span>Page</span><strong id="pageTimeFocus">—</strong></div>
+      <div><span id="chapterLabelFocus">Chapter</span><strong id="chapterTimeFocus">—</strong></div>
+      <div><span>Book</span><strong id="bookTimeFocus">—</strong></div>
+    </div>
+  </div>
 
   <!-- Floating Toggle Button for Full-PDF Focus Mode -->
   <button type="button" class="focus-toggle-fab" id="focusToggleFab" title="Hide / Show Controls">

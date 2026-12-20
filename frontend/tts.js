@@ -78,7 +78,7 @@
             : currentIndex);
       if (nextSeg !== currentIndex) {
         currentIndex = nextSeg;
-        updateMediaSessionMetadata(currentSentences[currentIndex]);
+        updateMediaSessionMetadata();
         updateMediaSessionPositionState();
       }
     }, 1000);
@@ -259,13 +259,13 @@
   }
 
   /* ---- Media Session API (Rich Lock Screen & Notification Controls) ---- */
-  function updateMediaSessionMetadata(liveLineText) {
+  function updateMediaSessionMetadata() {
     if (!('mediaSession' in navigator)) return;
     try {
-      const lineSnippet = (liveLineText || currentSentences[currentIndex] || '').trim().slice(0, 90);
+      const customArtist = currentMeta.lockSubtitle || `${currentMeta.title || 'SunoPDF'} • Page ${currentMeta.pageNum} / ${currentMeta.totalPages}`;
       navigator.mediaSession.metadata = new MediaMetadata({
-        title: lineSnippet || currentMeta.title || 'SunoPDF Document',
-        artist: `${currentMeta.title || 'SunoPDF'} • Page ${currentMeta.pageNum} / ${currentMeta.totalPages}`,
+        title: currentMeta.title || 'SunoPDF Document',
+        artist: customArtist,
         album: 'SunoPDF Voice Reader',
         artwork: [
           { src: './icons/icon-192.png', sizes: '192x192', type: 'image/png' },
@@ -273,6 +273,15 @@
         ]
       });
     } catch (e) {}
+  }
+
+  function setLockSubtitle(subtitle) {
+    const nextSubtitle = subtitle || '';
+    if (currentMeta.lockSubtitle === nextSubtitle) return;
+    currentMeta.lockSubtitle = nextSubtitle;
+    if (isPlaying) {
+      updateMediaSessionMetadata();
+    }
   }
 
   function updateMediaSessionPlaybackState() {
@@ -520,7 +529,7 @@
       if (activeW) {
         if (activeW.seg !== currentIndex) {
           currentIndex = activeW.seg;
-          updateMediaSessionMetadata(currentSentences[currentIndex]);
+          updateMediaSessionMetadata();
           updateMediaSessionPositionState();
           callbacks.onSentenceChange(currentIndex);
         }
@@ -535,7 +544,7 @@
         if (nextIdx !== currentIndex) {
           currentIndex = nextIdx;
           currentWordIndex = 0;
-          updateMediaSessionMetadata(currentSentences[currentIndex]);
+          updateMediaSessionMetadata();
           updateMediaSessionPositionState();
           callbacks.onSentenceChange(currentIndex);
         }
@@ -584,7 +593,7 @@
     startBgMetaUpdater();
 
     callbacks.onStatus('Playing Natural Voice • Safe to lock screen 🔒');
-    updateMediaSessionMetadata(currentSentences[currentIndex]);
+    updateMediaSessionMetadata();
     emitState();
 
     if (playPromise && typeof playPromise.then === 'function') {
@@ -1030,6 +1039,7 @@
     prevSentence,
     prefetchPageAudio,
     warmUpBackend,
+    setLockSubtitle,
     setSleepTimer,
     checkBackendHealth,
     fetchAvailableVoices,

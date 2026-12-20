@@ -26,7 +26,7 @@ Microsoft Edge browser jaisa **Read Aloud PDF Reader** — jo **Android & iPhone
 - **Screen OFF / Lock Screen Playback:** Natural Voice Mode real `<audio>` MP3 + **Media Session API** use karta hai (Play / Pause / Next / Prev / Seek ±15s lock screen par dikhte hain). **Continuous Page Audio** mode iPhone Safari ko lock screen par pause hone se bachata hai.
 - **Auto-Detect Mixed Hindi + English:** Devanagari (`अ-ह`) sentences apne aap Hindi Neural voice se aur English sentences English Neural voice se padhe jaate hain.
 - **Hybrid PDF Storage:** Upload karte waqt choose karein — **Device (Offline)**, **Cloud (Supabase Sync)**, ya **Both**.
-- **Reader Extras:** Active sentence highlighting, click any sentence to start reading, **auto-resume** last page & sentence, bookmarks, in-PDF search, speed control (`0.75x` – `2.0x`), sleep timer, dark/light theme.
+- **Reader Extras:** Active sentence highlighting, click any sentence to start reading, **auto-resume** last page & sentence, bookmarks, in-PDF search, speed control (`0.75x` – `2.0x`), sleep timer, dark/light theme, and Kindle-style estimated time left for the page, next chapter (when the PDF has chapter bookmarks), and whole book at the selected speed.
 
 ---
 

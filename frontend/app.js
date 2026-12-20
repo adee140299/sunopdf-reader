@@ -6,6 +6,7 @@
   'use strict';
 
   const SPEED_STEPS = [0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
+  const ESTIMATED_WORDS_PER_MINUTE = 155;
 
   const DEMO_DOC = {
     id: 'demo_bilingual_v1',
@@ -43,6 +44,9 @@
     currentSentences: [],
     activeSentenceIndex: 0,
     activeWordIndex: 0,
+    averageWordsPerPage: 0,
+    chapters: [],
+    lockSubtitle: '',
     pagesData: new Map(),      // pageNum -> pageData
     renderedPages: new Set(),  // pageNums whose PDF canvas is rendered
     isOcrRunning: false,
@@ -390,17 +394,12 @@
     state.pagesData.clear();
     state.renderedPages.clear();
     state.activeWordIndex = 0;
+    state.averageWordsPerPage = 0;
+    state.chapters = [];
+    state.lockSubtitle = '';
     lastWordPdfEl = null;
     lastWordTxtEl = null;
     lastLineTxtEl = null;
-    lastCaptionLineKey = '';
-    lastCaptionWordEl = null;
-    captionWordEls = [];
-    const capBar = $('liveCaptionBar');
-    if (capBar) {
-      capBar.classList.remove('has-text');
-      capBar.innerHTML = '';
-    }
   }
 
   async function openPdfItem(item) {
@@ -415,6 +414,7 @@
       state.numPages = numPages;
       state.defaultAspect = defaultAspect || 1.414;
       state.isScannedBook = await window.SunoPDFEngine.isMostlyScannedDocument();
+      loadReadingTimeMetadata(item.id);
 
       const prog = window.SunoStorage.getProgress(item.id);
       const resumePage = Math.max(1, Math.min(numPages, prog.page || 1));
@@ -464,6 +464,9 @@
     state.currentPage = 1;
     state.activeSentenceIndex = 0;
     state.activeWordIndex = 0;
+    state.averageWordsPerPage = Math.round(
+      DEMO_DOC.pages.reduce((total, sentences) => total + countWords(sentences.join(' ')), 0) / DEMO_DOC.pages.length
+    );
 
     DEMO_DOC.pages.forEach((sents, idx) => {
       state.pagesData.set(idx + 1, {
@@ -799,6 +802,7 @@
     $('readerDocMeta').textContent = `Page ${pageNum} of ${state.numPages}`;
     $('ocrBadge').style.display = pd && pd.fromOcr ? 'inline-flex' : 'none';
     updateBookmarkButton();
+    updateReadingTimeEstimates();
   }
 
   async function jumpAndReadFrom(pageNum, lineIdx = 0, wordIdx = 0) {
@@ -896,56 +900,98 @@
   let lastWordPdfEl = null;
   let lastWordTxtEl = null;
   let lastLineTxtEl = null;
-  let lastCaptionLineKey = '';
-  let lastCaptionWordEl = null;
-  let captionWordEls = [];
 
-  function updateLiveCaptionLine(pageNum, lineIdx, wordIdx = 0) {
-    const bar = $('liveCaptionBar');
-    if (!bar) return;
-    const text = (state.currentSentences && state.currentSentences[lineIdx]) || '';
-    const lineKey = `${pageNum}:${lineIdx}:${text.length}`;
-    if (!text) {
-      bar.classList.remove('has-text');
-      bar.innerHTML = '';
-      lastCaptionLineKey = '';
-      captionWordEls = [];
-      lastCaptionWordEl = null;
-      return;
+  function countWords(text) {
+    const trimmed = String(text || '').trim();
+    return trimmed ? trimmed.split(/\s+/).length : 0;
+  }
+
+  function formatEstimatedTime(words, speed) {
+    const minutes = Math.ceil(words / (ESTIMATED_WORDS_PER_MINUTE * speed));
+    if (minutes < 1) return '<1 min';
+    if (minutes < 60) return `~${minutes} min`;
+    const hours = Math.floor(minutes / 60);
+    const remainingMinutes = minutes % 60;
+    if (hours >= 24) {
+      const days = Math.floor(hours / 24);
+      const remainingHours = hours % 24;
+      return remainingHours ? `~${days}d ${remainingHours}h` : `~${days}d`;
     }
+    return remainingMinutes ? `~${hours}h ${remainingMinutes}m` : `~${hours}h`;
+  }
 
-    if (lineKey !== lastCaptionLineKey) {
-      lastCaptionLineKey = lineKey;
-      lastCaptionWordEl = null;
-      captionWordEls = [];
-      bar.innerHTML = '';
-      const tokens = text.split(/\s+/).filter(Boolean);
-      tokens.forEach((tok, i) => {
-        const sp = document.createElement('span');
-        sp.className = 'caption-word';
-        sp.textContent = tok;
-        bar.appendChild(sp);
-        bar.appendChild(document.createTextNode(' '));
-        captionWordEls.push(sp);
+  function getCurrentPageWordsRemaining() {
+    if (!state.currentSentences.length) return null;
+    let remaining = 0;
+    for (let i = state.activeSentenceIndex; i < state.currentSentences.length; i += 1) {
+      const words = countWords(state.currentSentences[i]);
+      remaining += i === state.activeSentenceIndex
+        ? Math.max(0, words - state.activeWordIndex)
+        : words;
+    }
+    return remaining;
+  }
+
+  function loadReadingTimeMetadata(pdfId) {
+    const pdfEngine = window.SunoPDFEngine;
+    if (!pdfEngine.estimateBookWordsPerPage || !pdfEngine.getChapters) return;
+
+    Promise.all([pdfEngine.estimateBookWordsPerPage(), pdfEngine.getChapters()])
+      .then(([averageWordsPerPage, chapters]) => {
+        if (!state.activePdf || state.activePdf.id !== pdfId) return;
+        state.averageWordsPerPage = averageWordsPerPage;
+        state.chapters = chapters;
+        updateReadingTimeEstimates();
+      })
+      .catch((err) => {
+        console.warn('Reading time estimate could not be loaded:', err);
+        updateReadingTimeEstimates();
       });
-      bar.classList.add('has-text');
-    }
+  }
 
-    if (lastCaptionWordEl) {
-      lastCaptionWordEl.classList.remove('active');
-      lastCaptionWordEl = null;
-    }
-    const targetWord = captionWordEls[wordIdx];
-    if (targetWord) {
-      targetWord.classList.add('active');
-      lastCaptionWordEl = targetWord;
-    }
+  function updateReadingTimeEstimates() {
+    if (!state.activePdf || !state.numPages) return;
+
+    const settings = window.SunoConfig.getSettings();
+    const speed = Math.max(0.5, Number(settings.speed) || 1);
+    const currentPageWords = getCurrentPageWordsRemaining();
+    const averageWordsPerPage = state.averageWordsPerPage || currentPageWords || 240;
+    const wordsLeftOnPage = currentPageWords === null ? averageWordsPerPage : currentPageWords;
+    const wordsOnBook = wordsLeftOnPage + averageWordsPerPage * Math.max(0, state.numPages - state.currentPage);
+    const nextChapter = state.chapters.find((chapter) => chapter.page > state.currentPage);
+    const hasChapterMarkers = state.chapters.length > 0;
+    const chapterLabel = nextChapter ? 'Next chapter' : hasChapterMarkers ? 'Chapter end' : 'Chapter';
+    const wordsToChapterEnd = nextChapter
+      ? wordsLeftOnPage + averageWordsPerPage * Math.max(0, nextChapter.page - state.currentPage - 1)
+      : hasChapterMarkers ? wordsOnBook : null;
+
+    const pageTime = formatEstimatedTime(wordsLeftOnPage, speed);
+    const chapterTime = wordsToChapterEnd === null ? 'No TOC' : formatEstimatedTime(wordsToChapterEnd, speed);
+    const bookTime = formatEstimatedTime(wordsOnBook, speed);
+
+    ['pageTimeInline', 'pageTimeFocus'].forEach((id) => { $(id).textContent = pageTime; });
+    ['chapterTimeInline', 'chapterTimeFocus'].forEach((id) => { $(id).textContent = chapterTime; });
+    ['bookTimeInline', 'bookTimeFocus'].forEach((id) => { $(id).textContent = bookTime; });
+    ['chapterLabelInline', 'chapterLabelFocus'].forEach((id) => { $(id).textContent = chapterLabel; });
+    $('readingTimeInline').setAttribute(
+      'aria-label',
+      `At ${speed}x speed: page left ${pageTime}, ${chapterLabel.toLowerCase()} ${chapterTime}, book left ${bookTime}`
+    );
+
+    const lockSubtitle = [
+      `P${state.currentPage}/${state.numPages}`,
+      `Pg ${pageTime}`,
+      wordsToChapterEnd === null ? '' : `Ch ${chapterTime}`,
+      `Bk ${bookTime}`
+    ].filter(Boolean).join(' • ');
+    state.lockSubtitle = lockSubtitle;
+    window.SunoTTS.setLockSubtitle(state.lockSubtitle);
   }
 
   function highlightSentence(idx, scroll = true) {
     const p = state.currentPage;
     state.activeSentenceIndex = idx;
-    updateLiveCaptionLine(p, idx, state.activeWordIndex);
+    updateReadingTimeEstimates();
 
     // On mobile full-screen single-page mode, do NOT yank the page around on every line
     const isMobilePdfFocus =
@@ -985,7 +1031,6 @@
 
   function highlightWord(pageNum, lineIdx, wordIdx) {
     state.activeWordIndex = wordIdx;
-    updateLiveCaptionLine(pageNum, lineIdx, wordIdx);
 
     // O(1) instant swap — zero querySelectorAll lag on mobile!
     if (lastWordPdfEl) {
@@ -1127,10 +1172,12 @@
       showToast('No readable text on this page.');
       return;
     }
+    updateReadingTimeEstimates();
     window.SunoTTS.play(state.currentSentences, startIdx, {
       title: state.activePdf.title,
       pageNum: state.currentPage,
-      totalPages: state.numPages
+      totalPages: state.numPages,
+      lockSubtitle: state.lockSubtitle
     }, startWordIdx);
   }
 
@@ -1146,7 +1193,7 @@
     const settings = window.SunoConfig.getSettings();
     $('toggleNaturalBtn').classList.toggle('active', settings.voiceEngine === 'natural');
     $('toggleDeviceBtn').classList.toggle('active', settings.voiceEngine === 'device');
-    $('speedCycleBtn').textContent = `${Number(settings.speed).toFixed(settings.speed % 1 === 0 ? 1 : 2).replace(/0$/, '')}x`;
+    $('speedCycleBtn').textContent = `${Number(settings.speed).toFixed(2).replace(/\.?0+$/, '')}x`;
   }
 
   function setupTTSCallbacks() {
@@ -1204,7 +1251,8 @@
             window.SunoTTS.play(pd.sentences, 0, {
               title: state.activePdf.title,
               pageNum: fastNext,
-              totalPages: state.numPages
+              totalPages: state.numPages,
+              lockSubtitle: state.lockSubtitle
             }, 0);
             if (!document.hidden) {
               scrollToPage(fastNext, 'smooth');
@@ -1516,7 +1564,8 @@
       window.SunoTTS.togglePlayPause(state.currentSentences, state.activeSentenceIndex, {
         title: state.activePdf.title,
         pageNum: state.currentPage,
-        totalPages: state.numPages
+        totalPages: state.numPages,
+        lockSubtitle: state.lockSubtitle
       }, state.activeWordIndex);
     });
     $('prevSentenceBtn').addEventListener('click', () => window.SunoTTS.prevSentence());
@@ -1549,6 +1598,7 @@
       window.SunoConfig.saveSettings({ speed: next });
       $('settingSpeed').value = String(next);
       syncPlayerControls();
+      updateReadingTimeEstimates();
       if (window.SunoTTS.getState().isPlaying) {
         startReading(state.activeSentenceIndex);
       }
@@ -1621,6 +1671,7 @@
         ttsBackendUrl: $('settingBackendUrl').value
       });
       syncPlayerControls();
+      updateReadingTimeEstimates();
       scheduleAutoHideControls();
 
       // Reload overlays immediately if user toggled Smart Skip while a PDF is open
