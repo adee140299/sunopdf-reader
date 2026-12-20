@@ -1558,7 +1558,7 @@ body.theme-light .toast {
   body.focus-mode.reader-is-active .pdf-canvas-wrapper {
     height: 100dvh;
     overflow-y: auto;
-    overflow-x: auto;
+    overflow-x: hidden;
     scroll-snap-type: y mandatory;
     -webkit-overflow-scrolling: touch;
     gap: 0;
@@ -1570,8 +1570,9 @@ body.theme-light .toast {
     flex: 0 0 auto;
     height: auto;
     min-height: 100dvh;
-    width: 100vw;
-    padding: env(safe-area-inset-top) 0 0;
+    width: 100%;
+    box-sizing: border-box;
+    padding: env(safe-area-inset-top) 12px 0;
     justify-content: center;
     align-items: flex-start;
     scroll-snap-align: start;
@@ -1587,8 +1588,8 @@ body.theme-light .toast {
   }
 
   body.focus-mode.reader-is-active .pdf-page-stage {
-    width: 100vw;
-    max-width: 100vw;
+    width: 100%;
+    max-width: 100%;
     max-height: none;
     margin: 0 auto;
     border-radius: 0;
@@ -1600,7 +1601,7 @@ body.theme-light .toast {
   }
 
   body.focus-mode.reader-is-active .pdf-page-stage canvas {
-    width: 100vw !important;
+    width: 100% !important;
     height: auto !important;
     max-width: none;
     max-height: none;
@@ -1624,6 +1625,22 @@ body.theme-light .toast {
     overflow-y: auto;
     border-radius: 0;
     border: none;
-    padding: max(4px, env(safe-area-inset-top)) 16px max(82px, env(safe-area-inset-bottom));
+    padding: max(56px, calc(env(safe-area-inset-top) + 48px)) 12px max(82px, calc(env(safe-area-inset-bottom) + 70px));
+    line-height: 1.55;
+  }
+
+  body.focus-mode.reader-is-active .text-page-section {
+    margin-bottom: 8px;
+    padding-bottom: 6px;
+    scroll-margin-top: 56px;
+  }
+
+  body.focus-mode.reader-is-active .text-page-divider {
+    margin-bottom: 6px;
+  }
+
+  body.focus-mode.reader-is-active .focus-reader-tools button:disabled {
+    cursor: not-allowed;
+    opacity: 0.48;
   }
 }

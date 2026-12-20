@@ -48,7 +48,7 @@
     averageWordsPerPage: 0,
     chapters: [],
     lockSubtitle: '',
-    focusZoom: 1.25,
+    focusZoom: 1,
     readingTimeHideTimer: null,
     pagesData: new Map(),      // pageNum -> pageData
     renderedPages: new Set(),  // pageNums whose PDF canvas is rendered
@@ -130,20 +130,32 @@
 
   function applyFocusFontScale() {
     const mobileFocus = state.focusMode && window.innerWidth <= 768;
-    const scale = mobileFocus ? state.focusZoom : 1;
-    $('readerFontScale').textContent = `${Math.round(scale * 100)}%`;
-
-    document.querySelectorAll('.pdf-page-stage').forEach((stage) => {
-      stage.style.zoom = mobileFocus ? String(scale) : '';
-    });
+    const isDemo = Boolean(state.activePdf && state.activePdf.isDemo);
+    const viewMode = isDemo ? 'text' : (window.SunoConfig.getSettings().readerViewMode || 'pdf');
+    const isTextView = viewMode === 'text';
+    const scale = mobileFocus && isTextView ? state.focusZoom : 1;
+    $('readerFontScale').textContent = mobileFocus && !isTextView ? 'Fit' : `${Math.round(scale * 100)}%`;
+    $('focusReaderModeToggle').textContent = isTextView ? 'PDF' : 'Text';
+    $('focusReaderModeToggle').setAttribute(
+      'aria-label',
+      isTextView ? 'Switch to original PDF view' : 'Switch to reflowed text view'
+    );
+    $('focusReaderModeToggle').style.display = isDemo ? 'none' : '';
+    $('readerFontDownBtn').disabled = mobileFocus && !isTextView;
+    $('readerFontUpBtn').disabled = mobileFocus && !isTextView;
+    $('readerFontDownBtn').title = isTextView ? 'Decrease reading font size' : 'Switch to Text view to resize text';
+    $('readerFontUpBtn').title = isTextView ? 'Increase reading font size' : 'Switch to Text view to resize text';
 
     const textContainer = $('readerTextContainer');
-    textContainer.style.fontSize = mobileFocus && textContainer.style.display !== 'none'
+    textContainer.style.fontSize = mobileFocus && isTextView
       ? `${1.03 * scale}rem`
       : '';
   }
 
   function changeFocusFontScale(delta) {
+    if ((window.SunoConfig.getSettings().readerViewMode || 'pdf') !== 'text' && !(state.activePdf && state.activePdf.isDemo)) {
+      return;
+    }
     state.focusZoom = Math.max(1, Math.min(1.6, Math.round((state.focusZoom + delta) * 100) / 100));
     applyFocusFontScale();
   }
@@ -1835,6 +1847,10 @@
     });
     $('readerFontDownBtn').addEventListener('click', () => changeFocusFontScale(-0.1));
     $('readerFontUpBtn').addEventListener('click', () => changeFocusFontScale(0.1));
+    $('focusReaderModeToggle').addEventListener('click', () => {
+      const isTextView = (window.SunoConfig.getSettings().readerViewMode || 'pdf') === 'text';
+      $(isTextView ? 'viewPdfModeBtn' : 'viewTextModeBtn').click();
+    });
 
     // Reset auto-hide countdown when user interacts with player or header
     ['pointerdown', 'touchstart', 'click'].forEach((evName) => {
