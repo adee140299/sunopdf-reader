@@ -1,0 +1,15 @@
+# 1-Click Free Blueprint for Render.com (No Credit Card Required)
+services:
+  - type: web
+    name: sunopdf-tts-backend
+    runtime: python
+    plan: free
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.9
+      - key: ALLOWED_ORIGINS
+        value: "*"

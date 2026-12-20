@@ -1,0 +1,1558 @@
+/**
+ * SunoPDF — Main App Controller
+ * Connects Library, Hybrid Storage (Device + Cloud), PDF Reader, Dual TTS Engine & Settings.
+ */
+(function () {
+  'use strict';
+
+  const SPEED_STEPS = [0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
+
+  const DEMO_DOC = {
+    id: 'demo_bilingual_v1',
+    title: 'Demo — Hindi & English Guide',
+    folder: 'Demo',
+    isDemo: true,
+    pages: [
+      [
+        'Welcome to SunoPDF, your free Microsoft Edge-style Read Aloud PDF Reader.',
+        'नमस्ते! सुनो पीडीएफ में आपका स्वागत है। यह ऐप आपकी हिंदी और इंग्लिश पीडीएफ को बिल्कुल इंसानों जैसी नैचुरल आवाज़ में पढ़कर सुना सकता है।',
+        'Notice how Auto-Detect automatically switched from English to Hindi and back to English smoothly.',
+        'जब आप Natural Voice मोड का इस्तेमाल करते हैं, तो यह मोबाइल की स्क्रीन बंद या लॉक होने पर भी लगातार चलता रहता है।',
+        'Tap any sentence to jump straight to that line, or switch to Device Voice for instant offline reading.'
+      ],
+      [
+        'Page 2 demonstrates multi-page reading, bookmarks, and auto-resume.',
+        'आप इस ऐप में अपनी सभी पढ़ाई की पीडीएफ, किताबें और नोट्स सीधे फोन या फ्री क्लाउड स्टोरेज में सेव कर सकते हैं।',
+        'Try changing the speed from 0.75x to 2.0x, or set a sleep timer before going to bed!',
+        'धन्यवाद! अब आप Library टैब में जाकर अपनी खुद की PDF अपलोड करके टेस्ट कर सकते हैं।'
+      ]
+    ]
+  };
+
+  const state = {
+    view: 'library',
+    library: [],
+    selectedFolder: 'all',
+    searchQuery: '',
+    uploadDest: 'device',
+    activePdf: null,
+    numPages: 0,
+    defaultAspect: 1.414,
+    currentPage: 1,
+    currentPageData: null,
+    currentSentences: [],
+    activeSentenceIndex: 0,
+    activeWordIndex: 0,
+    pagesData: new Map(),      // pageNum -> pageData
+    renderedPages: new Set(),  // pageNums whose PDF canvas is rendered
+    isOcrRunning: false,
+    isScannedBook: false,
+    batchScanToken: 0,
+    renderObserver: null,
+    scrollSpyObserver: null,
+    textObserver: null
+  };
+
+  /* ---- Utilities ---- */
+  function $(id) {
+    return document.getElementById(id);
+  }
+
+  function showToast(msg, duration = 2800) {
+    const container = $('toastContainer');
+    const el = document.createElement('div');
+    el.className = 'toast';
+    el.textContent = msg;
+    container.appendChild(el);
+    setTimeout(() => {
+      el.remove();
+    }, duration);
+  }
+
+  function openModal(id) {
+    $(id).classList.add('open');
+  }
+
+  function closeModal(id) {
+    $(id).classList.remove('open');
+  }
+
+  function escapeHtml(str) {
+    return String(str || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  /* ---- Theme ---- */
+  function applyTheme(theme) {
+    document.body.classList.toggle('theme-light', theme === 'light');
+    $('themeToggleBtn').textContent = theme === 'light' ? '☀️' : '🌙';
+  }
+
+  /* ---- Navigation ---- */
+  function switchView(viewName) {
+    state.view = viewName;
+    document.querySelectorAll('.view').forEach((v) => v.classList.remove('active'));
+    $(`view-${viewName}`).classList.add('active');
+
+    document.querySelectorAll('.nav-item').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.view === viewName);
+    });
+
+    const showPlayer = viewName === 'reader' && Boolean(state.activePdf);
+    $('playerBar').classList.toggle('visible', showPlayer);
+    $('mainContent').classList.toggle('with-player', showPlayer);
+
+    if (viewName === 'library') {
+      refreshLibrary();
+    }
+  }
+
+  /* ---- Library ---- */
+  async function refreshLibrary() {
+    try {
+      const { items, cloudError } = await window.SunoStorage.getCombinedLibrary();
+      state.library = items;
+
+      const deviceBytes = await window.SunoStorage.getDeviceStorageBytes();
+      $('statCount').textContent = items.length;
+      $('statSize').textContent = window.SunoStorage.formatBytes(deviceBytes);
+      $('statCloud').textContent = window.SunoConfig.isCloudConfigured()
+        ? (cloudError ? 'Err' : 'On')
+        : 'Off';
+
+      if (cloudError) {
+        showToast(`Cloud sync note: ${cloudError}`, 4000);
+      }
+
+      renderFolderChips();
+      renderPdfList();
+    } catch (err) {
+      console.error('Library load failed:', err);
+      showToast('Failed to load library.');
+    }
+  }
+
+  function renderFolderChips() {
+    const folders = Array.from(new Set(state.library.map((i) => i.folder || 'General'))).sort();
+    const row = $('folderChips');
+    row.innerHTML = '';
+
+    const allBtn = document.createElement('button');
+    allBtn.className = `chip ${state.selectedFolder === 'all' ? 'active' : ''}`;
+    allBtn.textContent = 'All';
+    allBtn.onclick = () => {
+      state.selectedFolder = 'all';
+      renderFolderChips();
+      renderPdfList();
+    };
+    row.appendChild(allBtn);
+
+    folders.forEach((folder) => {
+      const btn = document.createElement('button');
+      btn.className = `chip ${state.selectedFolder === folder ? 'active' : ''}`;
+      btn.textContent = folder;
+      btn.onclick = () => {
+        state.selectedFolder = folder;
+        renderFolderChips();
+        renderPdfList();
+      };
+      row.appendChild(btn);
+    });
+  }
+
+  function renderPdfList() {
+    const listEl = $('pdfList');
+    const q = state.searchQuery.trim().toLowerCase();
+
+    const filtered = state.library.filter((item) => {
+      if (state.selectedFolder !== 'all' && (item.folder || 'General') !== state.selectedFolder) {
+        return false;
+      }
+      if (q) {
+        return (
+          (item.title || '').toLowerCase().includes(q) ||
+          (item.folder || '').toLowerCase().includes(q)
+        );
+      }
+      return true;
+    });
+
+    listEl.innerHTML = '';
+    if (!filtered.length) {
+      $('emptyLibrary').style.display = 'block';
+      return;
+    }
+    $('emptyLibrary').style.display = 'none';
+
+    filtered.forEach((item) => {
+      const prog = window.SunoStorage.getProgress(item.id);
+      const totalPages = prog.totalPages || 0;
+      const pct = totalPages > 0 ? Math.min(100, Math.round((prog.page / totalPages) * 100)) : 0;
+
+      let storageTag = '<span class="tag device">📱 Device</span>';
+      if (item.storedOnDevice && item.storedInCloud) {
+        storageTag = '<span class="tag synced">🔄 Synced</span>';
+      } else if (item.storedInCloud) {
+        storageTag = '<span class="tag cloud">☁️ Cloud</span>';
+      }
+
+      const coverHtml = item.coverDataUrl
+        ? `<img class="pdf-cover-thumb" id="cover-${escapeHtml(item.id)}" src="${item.coverDataUrl}" alt="${escapeHtml(item.title)} cover" />`
+        : `<div class="pdf-badge-icon" id="cover-${escapeHtml(item.id)}">PDF</div>`;
+
+      const card = document.createElement('div');
+      card.className = 'pdf-card';
+      card.innerHTML = `
+        <div class="pdf-card-top" data-open="${escapeHtml(item.id)}">
+          ${coverHtml}
+          <div class="pdf-info">
+            <div class="pdf-title">${escapeHtml(item.title)}</div>
+            <div class="pdf-meta">
+              ${storageTag}
+              <span class="tag">${escapeHtml(item.folder || 'General')}</span>
+              <span>${window.SunoStorage.formatBytes(item.size)}</span>
+              ${totalPages ? `<span>• Page ${prog.page}/${totalPages}</span>` : ''}
+            </div>
+            ${totalPages ? `<div class="progress-bar-wrap"><div class="progress-bar-fill" style="width:${pct}%"></div></div>` : ''}
+          </div>
+        </div>
+        <div class="pdf-card-actions">
+          ${item.storedOnDevice && !item.storedInCloud && window.SunoConfig.isCloudConfigured()
+            ? `<button class="btn sm" data-upload-cloud="${escapeHtml(item.id)}">☁️ Sync</button>`
+            : ''}
+          ${!item.storedOnDevice && item.storedInCloud
+            ? `<button class="btn sm" data-save-device="${escapeHtml(item.id)}">📱 Save Offline</button>`
+            : ''}
+          <button class="btn sm primary" data-open-btn="${escapeHtml(item.id)}">🎧 Listen</button>
+          <button class="btn sm danger" data-delete="${escapeHtml(item.id)}">Delete</button>
+        </div>
+      `;
+
+      card.querySelector('[data-open]').addEventListener('click', () => openPdfItem(item));
+      card.querySelector('[data-open-btn]').addEventListener('click', () => openPdfItem(item));
+
+      const syncBtn = card.querySelector('[data-upload-cloud]');
+      if (syncBtn) {
+        syncBtn.addEventListener('click', () => syncItemToCloud(item));
+      }
+
+      const saveDevBtn = card.querySelector('[data-save-device]');
+      if (saveDevBtn) {
+        saveDevBtn.addEventListener('click', () => saveCloudItemOffline(item));
+      }
+
+      card.querySelector('[data-delete]').addEventListener('click', async () => {
+        if (!confirm(`Delete "${item.title}"?`)) return;
+        if (state.activePdf && state.activePdf.id === item.id) {
+          window.SunoTTS.stop();
+          state.activePdf = null;
+          $('readerActive').style.display = 'none';
+          $('readerEmpty').style.display = 'block';
+        }
+        await window.SunoStorage.deletePdf(item);
+        showToast('PDF deleted.');
+        refreshLibrary();
+      });
+
+      listEl.appendChild(card);
+
+      // Auto-generate cover thumbnail once for already-stored PDFs (like existing books)
+      if (!item.coverDataUrl && item.storedOnDevice) {
+        ensureBookCoverGenerated(item);
+      }
+    });
+  }
+
+  const coverInFlight = new Set();
+  async function ensureBookCoverGenerated(item) {
+    if (!item || item.coverDataUrl || coverInFlight.has(item.id)) return;
+    if (!window.SunoPDFEngine || !window.SunoPDFEngine.generateCoverThumbnail) return;
+    coverInFlight.add(item.id);
+    try {
+      const buf = await window.SunoStorage.getDevicePdfBuffer(item.id);
+      if (!buf) return;
+      const coverDataUrl = await window.SunoPDFEngine.generateCoverThumbnail(buf, 200);
+      if (!coverDataUrl) return;
+      item.coverDataUrl = coverDataUrl;
+      await window.SunoStorage.updateDevicePdfMeta(item.id, { coverDataUrl });
+      const el = document.getElementById(`cover-${item.id}`);
+      if (el && el.tagName !== 'IMG') {
+        const img = document.createElement('img');
+        img.className = 'pdf-cover-thumb';
+        img.id = `cover-${item.id}`;
+        img.src = coverDataUrl;
+        img.alt = `${item.title} cover`;
+        el.replaceWith(img);
+      }
+    } catch (e) {
+      console.warn('Cover backfill warning:', e);
+    } finally {
+      coverInFlight.delete(item.id);
+    }
+  }
+
+  async function syncItemToCloud(item) {
+    try {
+      showToast('Uploading PDF to Cloud...');
+      const buf = await window.SunoStorage.getDevicePdfBuffer(item.id);
+      if (!buf) throw new Error('Local PDF not found.');
+      const { cloudPath } = await window.SunoStorage.uploadCloudPdf(item, buf.slice(0));
+      await window.SunoStorage.updateDevicePdfMeta(item.id, { cloudPath, storedInCloud: true });
+      showToast('Synced to Supabase Cloud! ☁️');
+      refreshLibrary();
+    } catch (err) {
+      showToast(err.message || 'Cloud sync failed.', 4000);
+    }
+  }
+
+  async function saveCloudItemOffline(item) {
+    try {
+      showToast('Downloading for offline use...');
+      const buf = await window.SunoStorage.downloadCloudPdfBuffer(item.cloudPath);
+      await window.SunoStorage.saveDevicePdf(item, buf);
+      showToast('Saved on device for offline listening! 📱');
+      refreshLibrary();
+    } catch (err) {
+      showToast(err.message || 'Download failed.', 4000);
+    }
+  }
+
+  /* ---- Reader (Continuous Full-PDF Scroll + Click-Any-Word Reading) ---- */
+  function disconnectObservers() {
+    ['renderObserver', 'scrollSpyObserver', 'textObserver'].forEach((k) => {
+      if (state[k]) {
+        state[k].disconnect();
+        state[k] = null;
+      }
+    });
+  }
+
+  function resetReaderCaches() {
+    state.batchScanToken += 1; // cancel any previous PDF's background OCR scan
+    state.isOcrRunning = false;
+    disconnectObservers();
+    state.pagesData.clear();
+    state.renderedPages.clear();
+    state.activeWordIndex = 0;
+  }
+
+  async function openPdfItem(item) {
+    try {
+      window.SunoTTS.stop();
+      resetReaderCaches();
+      showToast(`Opening "${item.title}" (${item.folder || 'PDF'})...`);
+      const buf = await window.SunoStorage.loadPdfBuffer(item);
+      const { numPages, defaultAspect } = await window.SunoPDFEngine.openDocument(buf, item.id);
+
+      state.activePdf = item;
+      state.numPages = numPages;
+      state.defaultAspect = defaultAspect || 1.414;
+      state.isScannedBook = await window.SunoPDFEngine.isMostlyScannedDocument();
+
+      const prog = window.SunoStorage.getProgress(item.id);
+      const resumePage = Math.max(1, Math.min(numPages, prog.page || 1));
+      const resumeSentence = prog.sentence || 0;
+      state.currentPage = resumePage;
+      state.activeSentenceIndex = resumeSentence;
+
+      window.SunoStorage.saveProgress(item.id, { totalPages: numPages });
+
+      $('readerEmpty').style.display = 'none';
+      $('readerActive').style.display = 'block';
+      $('readerDocTitle').textContent = item.title;
+      $('totalPagesLabel').textContent = `/ ${numPages}`;
+      $('pageNumberInput').max = numPages;
+      $('pageNumberInput').value = resumePage;
+      $('readerDocMeta').textContent = `Page ${resumePage} of ${numPages} • Scroll full PDF`;
+
+      switchView('reader');
+      syncReaderViewModeUI();
+      buildContinuousPdfStack();
+      buildContinuousTextStack();
+
+      // Scroll to last read page & pre-render it right away
+      await ensurePageDataLoaded(resumePage);
+      syncActivePageState(resumePage, resumeSentence, 0);
+      if ((window.SunoConfig.getSettings().readerViewMode || 'pdf') === 'pdf') {
+        await ensurePdfPageRendered(resumePage);
+      }
+      if (resumePage > 1) {
+        scrollToPage(resumePage, 'auto');
+      }
+      updateBookmarkButton();
+
+      // Kick off fast one-time background scan of the entire PDF so pages never re-scan later!
+      scanWholePdfInBackground(resumePage);
+    } catch (err) {
+      console.error('Open PDF failed:', err);
+      showToast(err.message || 'Failed to open PDF.', 4000);
+    }
+  }
+
+  function openDemoDoc() {
+    window.SunoTTS.stop();
+    resetReaderCaches();
+    state.activePdf = DEMO_DOC;
+    state.numPages = DEMO_DOC.pages.length;
+    state.currentPage = 1;
+    state.activeSentenceIndex = 0;
+    state.activeWordIndex = 0;
+
+    DEMO_DOC.pages.forEach((sents, idx) => {
+      state.pagesData.set(idx + 1, {
+        pageNum: idx + 1,
+        rawText: sents.join(' '),
+        sentences: sents,
+        lines: sents.map((t) => ({ text: t, rects: [], words: [] })),
+        isLikelyScanned: false,
+        fromOcr: false
+      });
+    });
+
+    $('readerEmpty').style.display = 'none';
+    $('readerActive').style.display = 'block';
+    $('readerDocTitle').textContent = DEMO_DOC.title;
+    $('totalPagesLabel').textContent = `/ ${state.numPages}`;
+    $('pageNumberInput').max = state.numPages;
+    $('pageNumberInput').value = 1;
+    $('readerDocMeta').textContent = `Page 1 of ${state.numPages}`;
+
+    switchView('reader');
+    syncReaderViewModeUI();
+    buildContinuousTextStack();
+    syncActivePageState(1, 0, 0);
+    showToast('Demo loaded! Tap ANY word to read from there.');
+  }
+
+  function setOcrProgressUI(visible, text = '', progress = 0) {
+    const bar = $('ocrStatusBar');
+    bar.style.display = visible ? 'block' : 'none';
+    if (visible) {
+      const pct = Math.max(0, Math.min(100, Math.round((progress || 0) * 100)));
+      $('ocrStatusText').textContent = text || 'Scanning page with OCR...';
+      $('ocrStatusPct').textContent = `${pct}%`;
+      $('ocrProgressFill').style.width = `${pct}%`;
+    }
+  }
+
+  function syncReaderViewModeUI() {
+    const isDemo = Boolean(state.activePdf && state.activePdf.isDemo);
+    const viewMode = isDemo ? 'text' : (window.SunoConfig.getSettings().readerViewMode || 'pdf');
+    $('readerToolbarRow').style.display = isDemo ? 'none' : 'flex';
+    $('viewPdfModeBtn').classList.toggle('active', viewMode === 'pdf');
+    $('viewTextModeBtn').classList.toggle('active', viewMode === 'text');
+    $('pdfCanvasWrapper').style.display = !isDemo && viewMode === 'pdf' ? 'flex' : 'none';
+    $('readerTextContainer').style.display = isDemo || viewMode === 'text' ? 'block' : 'none';
+  }
+
+  function buildContinuousPdfStack() {
+    const wrapper = $('pdfCanvasWrapper');
+    wrapper.innerHTML = '';
+    if (!state.activePdf || state.activePdf.isDemo) return;
+
+    const aspect = state.defaultAspect || 1.414;
+    for (let p = 1; p <= state.numPages; p++) {
+      const card = document.createElement('div');
+      card.className = 'pdf-page-card';
+      card.id = `pdf-card-${p}`;
+      card.dataset.page = String(p);
+      card.innerHTML = `
+        <div class="pdf-page-card-header">
+          <span>Page ${p} / ${state.numPages}</span>
+          <span id="pdf-page-status-${p}"></span>
+        </div>
+        <div class="pdf-page-stage" id="pdf-stage-${p}" style="aspect-ratio: 1 / ${aspect};">
+          <div class="pdf-page-placeholder" id="pdf-ph-${p}">Loading Page ${p}...</div>
+          <canvas id="pdf-canvas-${p}"></canvas>
+          <div class="pdf-highlight-layer" id="pdf-hl-${p}"></div>
+        </div>
+      `;
+      wrapper.appendChild(card);
+    }
+
+    // Lazy render visible + nearby pages so even 200-page PDFs stay fast on phones
+    if ('IntersectionObserver' in window) {
+      state.renderObserver = new IntersectionObserver((entries) => {
+        entries.forEach((entry) => {
+          if (entry.isIntersecting) {
+            const p = Number(entry.target.dataset.page);
+            if (p) ensurePdfPageRendered(p);
+          }
+        });
+      }, { rootMargin: '600px 0px' });
+
+      state.scrollSpyObserver = new IntersectionObserver((entries) => {
+        let best = null;
+        entries.forEach((entry) => {
+          if (entry.isIntersecting && (!best || entry.intersectionRatio > best.intersectionRatio)) {
+            best = entry;
+          }
+        });
+        if (best && !window.SunoTTS.getState().isPlaying) {
+          const p = Number(best.target.dataset.page);
+          if (p && p !== state.currentPage) {
+            state.currentPage = p;
+            $('pageNumberInput').value = p;
+            $('readerDocMeta').textContent = `Page ${p} of ${state.numPages}`;
+            updateBookmarkButton();
+          }
+        }
+      }, { threshold: [0.25, 0.5, 0.75] });
+
+      wrapper.querySelectorAll('.pdf-page-card').forEach((card) => {
+        state.renderObserver.observe(card);
+        state.scrollSpyObserver.observe(card);
+      });
+    }
+  }
+
+  function buildContinuousTextStack() {
+    const container = $('readerTextContainer');
+    container.innerHTML = '';
+    if (!state.activePdf) return;
+
+    for (let p = 1; p <= state.numPages; p++) {
+      const sec = document.createElement('div');
+      sec.className = 'text-page-section';
+      sec.id = `text-page-${p}`;
+      sec.dataset.page = String(p);
+      sec.innerHTML = `
+        <div class="text-page-divider">Page ${p} / ${state.numPages}</div>
+        <div class="text-page-body" id="text-body-${p}">
+          <span class="hint">Loading page ${p}...</span>
+        </div>
+      `;
+      container.appendChild(sec);
+    }
+
+    if (state.activePdf.isDemo) {
+      for (let p = 1; p <= state.numPages; p++) {
+        renderTextPageContent(p, state.pagesData.get(p));
+      }
+      return;
+    }
+
+    if ('IntersectionObserver' in window) {
+      state.textObserver = new IntersectionObserver((entries) => {
+        entries.forEach((entry) => {
+          if (entry.isIntersecting) {
+            const p = Number(entry.target.dataset.page);
+            if (p) ensurePageDataLoaded(p).then((pd) => renderTextPageContent(p, pd));
+          }
+        });
+      }, { rootMargin: '500px 0px' });
+
+      container.querySelectorAll('.text-page-section').forEach((sec) => {
+        state.textObserver.observe(sec);
+      });
+    }
+  }
+
+  async function ensurePageDataLoaded(pageNum) {
+    if (state.pagesData.has(pageNum)) {
+      return state.pagesData.get(pageNum);
+    }
+    if (!state.activePdf || state.activePdf.isDemo) return null;
+    const ocrLang = window.SunoConfig.getSettings().ocrLang || 'eng+hin';
+    const pageData = await window.SunoPDFEngine.extractPage(pageNum, ocrLang);
+    state.pagesData.set(pageNum, pageData);
+    renderTextPageContent(pageNum, pageData);
+    return pageData;
+  }
+
+  async function ensurePdfPageRendered(pageNum) {
+    if (!state.activePdf || state.activePdf.isDemo) return;
+    if (state.renderedPages.has(pageNum)) return;
+
+    const canvas = $(`pdf-canvas-${pageNum}`);
+    const stage = $(`pdf-stage-${pageNum}`);
+    const ph = $(`pdf-ph-${pageNum}`);
+    if (!canvas || !stage) return;
+
+    state.renderedPages.add(pageNum);
+    try {
+      const wrapper = $('pdfCanvasWrapper');
+      const availableW = Math.max(260, Math.min(920, (wrapper.clientWidth || window.innerWidth - 40) - 24));
+      const size = await window.SunoPDFEngine.renderPageToCanvas(pageNum, canvas, availableW);
+      if (size) {
+        stage.style.aspectRatio = `${size.cssWidth} / ${size.cssHeight}`;
+      }
+      if (ph) ph.style.display = 'none';
+
+      const pageData = await ensurePageDataLoaded(pageNum);
+      renderPdfPageOverlay(pageNum, pageData);
+    } catch (err) {
+      state.renderedPages.delete(pageNum);
+      console.warn(`Render page ${pageNum} error:`, err);
+    }
+  }
+
+  function renderPdfPageOverlay(pageNum, pageData) {
+    const layer = $(`pdf-hl-${pageNum}`);
+    const statusEl = $(`pdf-page-status-${pageNum}`);
+    if (!layer) return;
+    layer.innerHTML = '';
+
+    if (!pageData) return;
+
+    if (pageData.fromOcr) {
+      if (statusEl) statusEl.innerHTML = '<span class="ocr-badge">✓ OCR Ready</span>';
+    } else if (pageData.isLikelyScanned) {
+      if (statusEl) statusEl.innerHTML = '<span style="color:#f59e0b;">Scanned Photo</span>';
+      const cta = document.createElement('button');
+      cta.type = 'button';
+      cta.className = 'pdf-page-ocr-cta';
+      cta.innerHTML = `🔍 Scan Page ${pageNum} (OCR) to Read`;
+      cta.addEventListener('click', (e) => {
+        e.stopPropagation();
+        triggerOcrForPage(pageNum, true);
+      });
+      layer.appendChild(cta);
+      return;
+    } else {
+      if (statusEl) statusEl.textContent = '';
+    }
+
+    (pageData.lines || []).forEach((line, lineIdx) => {
+      // Soft line highlight background band
+      (line.rects || []).forEach((r) => {
+        const lbox = document.createElement('div');
+        const isLineActive = state.currentPage === pageNum && state.activeSentenceIndex === lineIdx;
+        lbox.className = `pdf-line-box ${isLineActive ? 'active' : ''}`;
+        lbox.dataset.page = String(pageNum);
+        lbox.dataset.idx = String(lineIdx);
+        lbox.style.left = `${r.x}%`;
+        lbox.style.top = `${r.y}%`;
+        lbox.style.width = `${r.w}%`;
+        lbox.style.height = `${r.h}%`;
+        layer.appendChild(lbox);
+      });
+
+      // Exact clickable WORD boxes right on top of every PDF word!
+      const words = Array.isArray(line.words) && line.words.length ? line.words : [];
+      if (words.length) {
+        words.forEach((w, wordIdx) => {
+          const wbox = document.createElement('div');
+          const isWordActive =
+            state.currentPage === pageNum &&
+            state.activeSentenceIndex === lineIdx &&
+            state.activeWordIndex === wordIdx;
+          wbox.className = `pdf-word-box ${isWordActive ? 'active' : ''}`;
+          wbox.dataset.page = String(pageNum);
+          wbox.dataset.idx = String(lineIdx);
+          wbox.dataset.widx = String(wordIdx);
+          wbox.style.left = `${w.x}%`;
+          wbox.style.top = `${w.y}%`;
+          wbox.style.width = `${w.w}%`;
+          wbox.style.height = `${w.h}%`;
+          wbox.title = `Read from: "${w.text}"`;
+          wbox.addEventListener('click', (e) => {
+            e.stopPropagation();
+            jumpAndReadFrom(pageNum, lineIdx, wordIdx);
+          });
+          layer.appendChild(wbox);
+        });
+      } else if (line.rects && line.rects[0]) {
+        // Fallback: click line
+        const r = line.rects[0];
+        const hit = document.createElement('div');
+        hit.className = 'pdf-word-box';
+        hit.style.left = `${r.x}%`;
+        hit.style.top = `${r.y}%`;
+        hit.style.width = `${r.w}%`;
+        hit.style.height = `${r.h}%`;
+        hit.addEventListener('click', (e) => {
+          e.stopPropagation();
+          jumpAndReadFrom(pageNum, lineIdx, 0);
+        });
+        layer.appendChild(hit);
+      }
+    });
+  }
+
+  function renderTextPageContent(pageNum, pageData) {
+    const body = $(`text-body-${pageNum}`);
+    if (!body || !pageData) return;
+    body.innerHTML = '';
+
+    if (!pageData.sentences || !pageData.sentences.length) {
+      const box = document.createElement('div');
+      box.className = 'scanned-notice';
+      box.innerHTML = `<strong>🔍 Scanned photo page (${pageNum}).</strong><br />`;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn primary sm';
+      btn.style.marginTop = '8px';
+      btn.textContent = `Scan Page ${pageNum} with Hindi + English OCR`;
+      btn.onclick = () => triggerOcrForPage(pageNum, true);
+      box.appendChild(btn);
+      body.appendChild(box);
+      return;
+    }
+
+    pageData.sentences.forEach((lineText, lineIdx) => {
+      const lineWrap = document.createElement('div');
+      lineWrap.className = `sentence ${state.currentPage === pageNum && state.activeSentenceIndex === lineIdx ? 'active' : ''}`;
+      lineWrap.style.display = 'inline';
+      lineWrap.dataset.page = String(pageNum);
+      lineWrap.dataset.idx = String(lineIdx);
+
+      const tokens = lineText.split(/\s+/).filter(Boolean);
+      tokens.forEach((tok, wordIdx) => {
+        const wSpan = document.createElement('span');
+        const isActiveWord =
+          state.currentPage === pageNum &&
+          state.activeSentenceIndex === lineIdx &&
+          state.activeWordIndex === wordIdx;
+        wSpan.className = `word-span ${isActiveWord ? 'active' : ''}`;
+        wSpan.dataset.page = String(pageNum);
+        wSpan.dataset.idx = String(lineIdx);
+        wSpan.dataset.widx = String(wordIdx);
+        wSpan.textContent = tok;
+        wSpan.addEventListener('click', () => {
+          jumpAndReadFrom(pageNum, lineIdx, wordIdx);
+        });
+        lineWrap.appendChild(wSpan);
+        lineWrap.appendChild(document.createTextNode(' '));
+      });
+
+      body.appendChild(lineWrap);
+    });
+  }
+
+  function syncActivePageState(pageNum, lineIdx = 0, wordIdx = 0) {
+    state.currentPage = pageNum;
+    state.activeSentenceIndex = lineIdx;
+    state.activeWordIndex = wordIdx;
+    const pd = state.pagesData.get(pageNum);
+    state.currentPageData = pd || null;
+    state.currentSentences = pd ? pd.sentences : [];
+
+    $('pageNumberInput').value = pageNum;
+    $('readerDocMeta').textContent = `Page ${pageNum} of ${state.numPages}`;
+    $('ocrBadge').style.display = pd && pd.fromOcr ? 'inline-flex' : 'none';
+    updateBookmarkButton();
+  }
+
+  async function jumpAndReadFrom(pageNum, lineIdx = 0, wordIdx = 0) {
+    const pd = await ensurePageDataLoaded(pageNum);
+    if (!pd || !pd.sentences.length) {
+      if (pd && pd.isLikelyScanned && !pd.fromOcr) {
+        await triggerOcrForPage(pageNum, true);
+      } else {
+        showToast('No readable text on this page.');
+      }
+      return;
+    }
+    const safeLine = Math.max(0, Math.min(pd.sentences.length - 1, lineIdx));
+    syncActivePageState(pageNum, safeLine, Math.max(0, wordIdx));
+    highlightWord(pageNum, safeLine, Math.max(0, wordIdx), false);
+    startReading(safeLine, Math.max(0, wordIdx));
+  }
+
+  async function triggerOcrForPage(pageNum, autoStartPlay = false) {
+    if (!state.activePdf || state.activePdf.isDemo || state.isOcrRunning) return;
+    const lang = window.SunoConfig.getSettings().ocrLang || 'eng+hin';
+    state.isOcrRunning = true;
+    $('rescanOcrBtn').disabled = true;
+    setOcrProgressUI(true, `Scanning Page ${pageNum} (${lang} OCR)...`, 0.04);
+
+    try {
+      const ocrData = await window.SunoPDFEngine.runOcrOnPage(
+        pageNum,
+        lang,
+        ({ status, progress }) => setOcrProgressUI(true, `Page ${pageNum}: ${status}`, progress)
+      );
+
+      state.pagesData.set(pageNum, ocrData);
+      if (state.currentPage === pageNum) {
+        syncActivePageState(pageNum, 0, 0);
+      }
+      renderTextPageContent(pageNum, ocrData);
+      renderPdfPageOverlay(pageNum, ocrData);
+      setOcrProgressUI(false);
+
+      if (ocrData.sentences.length > 0) {
+        showToast(`Page ${pageNum} scanned! ${ocrData.sentences.length} lines ready. Tap any word to read! ✅`);
+        if (autoStartPlay) {
+          syncActivePageState(pageNum, 0, 0);
+          startReading(0, 0);
+        }
+      } else {
+        showToast(`No readable text detected on Page ${pageNum}.`, 3600);
+      }
+    } catch (err) {
+      console.error('OCR failed:', err);
+      setOcrProgressUI(false);
+      showToast(err.message || 'OCR scanning failed.', 4200);
+    } finally {
+      state.isOcrRunning = false;
+      $('rescanOcrBtn').disabled = false;
+    }
+  }
+
+  function scrollToPage(pageNum, behavior = 'smooth') {
+    const safePage = Math.max(1, Math.min(state.numPages, Number(pageNum) || 1));
+    const viewMode = state.activePdf && state.activePdf.isDemo
+      ? 'text'
+      : (window.SunoConfig.getSettings().readerViewMode || 'pdf');
+    const target = $(viewMode === 'pdf' ? `pdf-card-${safePage}` : `text-page-${safePage}`);
+    if (target) {
+      target.scrollIntoView({ behavior, block: 'start' });
+    }
+  }
+
+  async function loadReaderPage(pageNum, sentenceIdx = 0, autoStartPlay = false) {
+    if (!state.activePdf) return;
+    const safePage = Math.max(1, Math.min(state.numPages, Number(pageNum) || 1));
+    const pd = await ensurePageDataLoaded(safePage);
+    syncActivePageState(safePage, sentenceIdx, 0);
+    scrollToPage(safePage, autoStartPlay ? 'smooth' : 'auto');
+
+    if (!state.activePdf.isDemo && (window.SunoConfig.getSettings().readerViewMode || 'pdf') === 'pdf') {
+      await ensurePdfPageRendered(safePage);
+    }
+
+    if (pd && pd.isLikelyScanned && !pd.fromOcr) {
+      if (autoStartPlay) {
+        await triggerOcrForPage(safePage, true);
+      }
+      return;
+    }
+
+    if (autoStartPlay && state.currentSentences.length > 0) {
+      highlightWord(safePage, state.activeSentenceIndex, 0, true);
+      startReading(state.activeSentenceIndex, 0);
+    }
+  }
+
+  function highlightSentence(idx, scroll = true) {
+    const p = state.currentPage;
+    state.activeSentenceIndex = idx;
+
+    // Clear old active lines across all pages and mark current line on active page
+    document.querySelectorAll('.sentence.active').forEach((el) => el.classList.remove('active'));
+    document.querySelectorAll('.pdf-line-box.active').forEach((el) => el.classList.remove('active'));
+
+    const textEl = document.querySelector(`.sentence[data-page="${p}"][data-idx="${idx}"]`);
+    if (textEl) {
+      textEl.classList.add('active');
+      if (scroll && $('readerTextContainer').style.display !== 'none') {
+        textEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    }
+
+    const pdfLines = document.querySelectorAll(`.pdf-line-box[data-page="${p}"][data-idx="${idx}"]`);
+    pdfLines.forEach((el, i) => {
+      el.classList.add('active');
+      if (i === 0 && scroll && $('pdfCanvasWrapper').style.display !== 'none') {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    });
+
+    if (state.activePdf) {
+      window.SunoStorage.saveProgress(state.activePdf.id, {
+        page: p,
+        sentence: idx,
+        totalPages: state.numPages
+      });
+    }
+  }
+
+  function highlightWord(pageNum, lineIdx, wordIdx) {
+    state.activeWordIndex = wordIdx;
+    document.querySelectorAll('.pdf-word-box.active').forEach((el) => el.classList.remove('active'));
+    document.querySelectorAll('.word-span.active').forEach((el) => el.classList.remove('active'));
+
+    const wPdf = document.querySelector(`.pdf-word-box[data-page="${pageNum}"][data-idx="${lineIdx}"][data-widx="${wordIdx}"]`);
+    if (wPdf) {
+      wPdf.classList.add('active');
+    }
+
+    const wTxt = document.querySelector(`.word-span[data-page="${pageNum}"][data-idx="${lineIdx}"][data-widx="${wordIdx}"]`);
+    if (wTxt) {
+      wTxt.classList.add('active');
+    }
+  }
+
+  /**
+   * Find the next page that actually contains readable book text,
+   * automatically skipping blank, watermark-only, or image-only pages!
+   */
+  async function findNextReadablePage(afterPage) {
+    for (let p = afterPage + 1; p <= state.numPages; p++) {
+      const pd = await ensurePageDataLoaded(p);
+      if (!pd) continue;
+      if (pd.sentences && pd.sentences.length > 0) return p;
+      // Only stop on an unscanned page if the whole book is a scanned photo PDF
+      if (state.isScannedBook && pd.isLikelyScanned && !pd.fromOcr) return p;
+    }
+    return null;
+  }
+
+  /**
+   * Silently prefetch next readable page's text & MP3 audio while current page is playing,
+   * skipping image/blank/watermark pages so transitions stay INSTANT!
+   */
+  async function prefetchNextPage(fromPageNum) {
+    if (!state.activePdf || fromPageNum >= state.numPages) return;
+    try {
+      const nextPage = await findNextReadablePage(fromPageNum);
+      if (!nextPage) return;
+      const pd = await ensurePageDataLoaded(nextPage);
+      if (!state.activePdf.isDemo && (window.SunoConfig.getSettings().readerViewMode || 'pdf') === 'pdf') {
+        ensurePdfPageRendered(nextPage);
+      }
+      if (pd && pd.sentences && pd.sentences.length) {
+        window.SunoTTS.prefetchPageAudio(pd.sentences);
+      }
+    } catch (e) {}
+  }
+
+  /**
+   * Fast one-time background scanner ONLY for genuinely scanned/photo PDFs.
+   * For normal text ebooks (like Atomic Habits), skips full-page images/diagrams automatically!
+   */
+  async function scanWholePdfInBackground(startPage) {
+    if (!state.activePdf || state.activePdf.isDemo) return;
+    if (!state.isScannedBook) return; // Don't waste OCR time on images inside normal text ebooks!
+    const myToken = state.batchScanToken;
+    const lang = window.SunoConfig.getSettings().ocrLang || 'eng+hin';
+    const total = state.numPages;
+
+    // Order: startPage, then forward to end, then earlier pages
+    const order = [];
+    for (let p = startPage; p <= total; p++) order.push(p);
+    for (let p = 1; p < startPage; p++) order.push(p);
+
+    // Quick pass: detect which pages actually need OCR (already cached/text pages skip instantly!)
+    const needsOcr = [];
+    for (const p of order) {
+      if (myToken !== state.batchScanToken) return;
+      const pd = await ensurePageDataLoaded(p);
+      if (pd && pd.isLikelyScanned && !pd.fromOcr) {
+        needsOcr.push(p);
+      }
+    }
+
+    if (!needsOcr.length) return;
+    if (myToken !== state.batchScanToken) return;
+
+    state.isOcrRunning = true;
+    let doneCount = 0;
+    const scanTotal = needsOcr.length;
+    setOcrProgressUI(true, `Scanning PDF once (0/${scanTotal} pages)...`, 0.02);
+
+    for (const p of needsOcr) {
+      if (myToken !== state.batchScanToken) break;
+      try {
+        // Yield briefly so scrolling & audio playback stay smooth
+        await new Promise((r) => setTimeout(r, 20));
+        const ocrData = await window.SunoPDFEngine.runOcrOnPage(
+          p,
+          lang,
+          ({ progress }) => {
+            if (myToken !== state.batchScanToken) return;
+            const overall = (doneCount + (progress || 0)) / scanTotal;
+            setOcrProgressUI(true, `Fast scanning PDF: Page ${p} (${doneCount + 1}/${scanTotal})...`, overall);
+          }
+        );
+
+        if (myToken !== state.batchScanToken) break;
+        state.pagesData.set(p, ocrData);
+        renderTextPageContent(p, ocrData);
+        renderPdfPageOverlay(p, ocrData);
+
+        if (state.currentPage === p) {
+          syncActivePageState(p, state.activeSentenceIndex, state.activeWordIndex);
+        }
+        // If user is currently listening to p - 1, prefetch this freshly scanned page's audio!
+        if (window.SunoTTS.getState().isPlaying && state.currentPage === p - 1 && ocrData.sentences.length) {
+          window.SunoTTS.prefetchPageAudio(ocrData.sentences);
+        }
+      } catch (err) {
+        console.warn(`Background OCR skipped page ${p}:`, err);
+      }
+      doneCount += 1;
+    }
+
+    if (myToken === state.batchScanToken) {
+      state.isOcrRunning = false;
+      setOcrProgressUI(false);
+      showToast(`Full PDF scan complete (${scanTotal} pages cached offline)! ✅`, 3200);
+    }
+  }
+
+  function startReading(startIdx, startWordIdx = 0) {
+    if (!state.activePdf || !state.currentSentences.length) {
+      if (state.currentPageData && state.currentPageData.isLikelyScanned && !state.currentPageData.fromOcr) {
+        triggerOcrForPage(state.currentPage, true);
+        return;
+      }
+      showToast('No readable text on this page.');
+      return;
+    }
+    window.SunoTTS.play(state.currentSentences, startIdx, {
+      title: state.activePdf.title,
+      pageNum: state.currentPage,
+      totalPages: state.numPages
+    }, startWordIdx);
+  }
+
+  function updateBookmarkButton() {
+    if (!state.activePdf) return;
+    const prog = window.SunoStorage.getProgress(state.activePdf.id);
+    const hasBm = (prog.bookmarks || []).some((b) => b.page === state.currentPage);
+    $('readerBookmarkBtn').textContent = hasBm ? '★' : '☆';
+  }
+
+  /* ---- Player UI Sync ---- */
+  function syncPlayerControls() {
+    const settings = window.SunoConfig.getSettings();
+    $('toggleNaturalBtn').classList.toggle('active', settings.voiceEngine === 'natural');
+    $('toggleDeviceBtn').classList.toggle('active', settings.voiceEngine === 'device');
+    $('speedCycleBtn').textContent = `${Number(settings.speed).toFixed(settings.speed % 1 === 0 ? 1 : 2).replace(/0$/, '')}x`;
+  }
+
+  function setupTTSCallbacks() {
+    window.SunoTTS.setCallbacks({
+      onSentenceChange: (idx) => {
+        highlightSentence(idx, true);
+      },
+      onWordChange: (lineIdx, wordIdx) => {
+        highlightWord(state.currentPage, lineIdx, wordIdx);
+      },
+      onPlaybackReady: () => {
+        // Immediately prefetch NEXT page audio + canvas while current page plays!
+        prefetchNextPage(state.currentPage);
+      },
+      onStatus: (text) => {
+        $('playerStatus').textContent = text;
+      },
+      onError: (msg) => {
+        showToast(msg, 4200);
+      },
+      onStateChange: ({ isPlaying, isPaused, sleepEndAt, sleepOnPageEnd }) => {
+        $('playPauseBtn').textContent = isPlaying && !isPaused ? '⏸' : '▶';
+        if (sleepOnPageEnd) {
+          $('sleepTimerBtn').textContent = '⏱ Page';
+        } else if (sleepEndAt > Date.now()) {
+          const minsLeft = Math.max(1, Math.ceil((sleepEndAt - Date.now()) / 60000));
+          $('sleepTimerBtn').textContent = `⏱ ${minsLeft}m`;
+        } else {
+          $('sleepTimerBtn').textContent = '⏱ Off';
+        }
+      },
+      onPageEnded: async () => {
+        const settings = window.SunoConfig.getSettings();
+        if (settings.autoNextPage && state.currentPage < state.numPages) {
+          const nextReadable = await findNextReadablePage(state.currentPage);
+          if (nextReadable) {
+            if (nextReadable > state.currentPage + 1) {
+              showToast(`Skipped image/empty page → Page ${nextReadable}`, 1800);
+            }
+            loadReaderPage(nextReadable, 0, true);
+          } else {
+            window.SunoTTS.stop();
+            showToast('Finished reading book! 🎉');
+          }
+        } else {
+          window.SunoTTS.stop();
+          showToast('Finished reading page.');
+        }
+      }
+    });
+  }
+
+  /* ---- Settings ---- */
+  async function populateVoiceOptions() {
+    const settings = window.SunoConfig.getSettings();
+    const select = $('settingVoiceMode');
+    const voices = await window.SunoTTS.fetchAvailableVoices(settings.ttsBackendUrl);
+
+    select.innerHTML = '<option value="auto">Auto-Detect (Hindi + English Mix + Indian Scripts)</option>';
+    const groups = {};
+    voices.forEach((v) => {
+      const g = v.group || 'Other';
+      if (!groups[g]) groups[g] = [];
+      groups[g].push(v);
+    });
+
+    Object.keys(groups).forEach((groupName) => {
+      const optgroup = document.createElement('optgroup');
+      optgroup.label = groupName;
+      groups[groupName].forEach((v) => {
+        const opt = document.createElement('option');
+        opt.value = v.id;
+        opt.textContent = v.name;
+        optgroup.appendChild(opt);
+      });
+      select.appendChild(optgroup);
+    });
+
+    select.value = settings.voiceMode || 'auto';
+  }
+
+  function loadSettingsToUI() {
+    const s = window.SunoConfig.getSettings();
+    applyTheme(s.theme);
+    $('settingVoiceEngine').value = s.voiceEngine;
+    $('settingNaturalMode').value = s.naturalPlaybackMode;
+    $('settingVoiceMode').value = s.voiceMode;
+    $('settingHiVoice').value = s.hiVoice;
+    $('settingEnVoice').value = s.enVoice;
+    $('settingSpeed').value = String(s.speed);
+    $('settingAutoNext').value = String(s.autoNextPage);
+    $('settingOcrLang').value = s.ocrLang || 'eng+hin';
+    $('settingSmartFilter').value = String(s.smartFilter !== false);
+    $('settingBackendUrl').value = s.ttsBackendUrl;
+    $('settingSupabaseUrl').value = s.supabaseUrl;
+    $('settingSupabaseKey').value = s.supabaseAnonKey;
+    $('settingSupabaseBucket').value = s.supabaseBucket;
+    syncPlayerControls();
+  }
+
+  async function testBackend() {
+    const url = $('settingBackendUrl').value.trim();
+    const dot = $('backendStatusDot');
+    const label = $('backendStatusText');
+    dot.className = 'status-dot';
+    label.innerHTML = '<span class="status-dot"></span>Testing connection (free server may take ~30s to wake)...';
+
+    const res = await window.SunoTTS.checkBackendHealth(url);
+    if (res.ok) {
+      label.innerHTML = '<span class="status-dot ok"></span>Connected! Natural Edge Voices ready.';
+      populateVoiceOptions();
+      showToast('Natural Voice backend connected! ✅');
+    } else {
+      label.innerHTML = `<span class="status-dot err"></span>Unreachable: ${escapeHtml(res.error)}`;
+      showToast('Could not reach voice server. Device Voice works offline.', 3800);
+    }
+  }
+
+  /* ---- Events ---- */
+  function bindEvents() {
+    // Bottom nav
+    document.querySelectorAll('.nav-item').forEach((btn) => {
+      btn.addEventListener('click', () => switchView(btn.dataset.view));
+    });
+
+    // Theme toggle
+    $('themeToggleBtn').addEventListener('click', () => {
+      const current = window.SunoConfig.getSettings().theme;
+      const next = current === 'light' ? 'dark' : 'light';
+      window.SunoConfig.saveSettings({ theme: next });
+      applyTheme(next);
+    });
+
+    // Upload modal open/close
+    $('openUploadBtn').addEventListener('click', () => openModal('uploadModal'));
+    $('emptyUploadBtn').addEventListener('click', () => openModal('uploadModal'));
+    const demoBtn = $('tryDemoBtn');
+    if (demoBtn) demoBtn.addEventListener('click', openDemoDoc);
+    $('goToLibraryBtn').addEventListener('click', () => switchView('library'));
+
+    document.querySelectorAll('[data-close]').forEach((btn) => {
+      btn.addEventListener('click', () => closeModal(btn.dataset.close));
+    });
+
+    document.querySelectorAll('.modal-backdrop').forEach((backdrop) => {
+      backdrop.addEventListener('click', (e) => {
+        if (e.target === backdrop) backdrop.classList.remove('open');
+      });
+    });
+
+    // Storage destination picker
+    const destHints = {
+      device: 'Stored safely on this phone/browser via IndexedDB (100% offline & free).',
+      cloud: 'Uploaded to your free Supabase Cloud bucket (access from Android & iPhone).',
+      both: 'Saved both on this device (offline) AND synced to Supabase Cloud.'
+    };
+    document.querySelectorAll('#destGrid .dest-option').forEach((opt) => {
+      opt.addEventListener('click', () => {
+        document.querySelectorAll('#destGrid .dest-option').forEach((o) => o.classList.remove('selected'));
+        opt.classList.add('selected');
+        state.uploadDest = opt.dataset.dest;
+        $('destHint').textContent = destHints[state.uploadDest] || '';
+      });
+    });
+
+    // Auto-fill title from chosen PDF filename
+    $('pdfFileInput').addEventListener('change', (e) => {
+      const file = e.target.files[0];
+      if (file && !$('pdfTitleInput').value.trim()) {
+        $('pdfTitleInput').value = file.name.replace(/\.pdf$/i, '');
+      }
+    });
+
+    // Upload submit
+    $('uploadForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const file = $('pdfFileInput').files[0];
+      if (!file) return;
+
+      if ((state.uploadDest === 'cloud' || state.uploadDest === 'both') && !window.SunoConfig.isCloudConfigured()) {
+        showToast('Add your free Supabase URL & Key in Settings first (or choose Device).', 4000);
+        return;
+      }
+
+      const btn = $('uploadSubmitBtn');
+      btn.disabled = true;
+      btn.textContent = 'Saving PDF...';
+
+      try {
+        await window.SunoStorage.savePdf(file, {
+          destination: state.uploadDest,
+          title: $('pdfTitleInput').value.trim(),
+          folder: $('pdfFolderInput').value.trim() || 'General'
+        });
+        $('uploadForm').reset();
+        $('pdfFolderInput').value = 'General';
+        closeModal('uploadModal');
+        showToast('PDF saved to library! 📚');
+        refreshLibrary();
+      } catch (err) {
+        showToast(err.message || 'Upload failed.', 4200);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Save & Add PDF';
+      }
+    });
+
+    // Library search & refresh
+    $('librarySearch').addEventListener('input', (e) => {
+      state.searchQuery = e.target.value;
+      renderPdfList();
+    });
+    $('refreshLibraryBtn').addEventListener('click', refreshLibrary);
+
+    // Reader page navigation
+    $('prevPageBtn').addEventListener('click', () => {
+      if (state.currentPage > 1) {
+        const wasPlaying = window.SunoTTS.getState().isPlaying;
+        loadReaderPage(state.currentPage - 1, 0, wasPlaying);
+      }
+    });
+    $('nextPageBtn').addEventListener('click', () => {
+      if (state.currentPage < state.numPages) {
+        const wasPlaying = window.SunoTTS.getState().isPlaying;
+        loadReaderPage(state.currentPage + 1, 0, wasPlaying);
+      }
+    });
+    $('pageNumberInput').addEventListener('change', (e) => {
+      const target = Math.max(1, Math.min(state.numPages, Number(e.target.value) || 1));
+      const wasPlaying = window.SunoTTS.getState().isPlaying;
+      loadReaderPage(target, 0, wasPlaying);
+    });
+
+    // Bookmarks
+    $('readerBookmarkBtn').addEventListener('click', () => {
+      if (!state.activePdf) return;
+      const snippet = state.currentSentences[state.activeSentenceIndex] || `Page ${state.currentPage}`;
+      const { added } = window.SunoStorage.toggleBookmark(
+        state.activePdf.id,
+        state.currentPage,
+        state.activeSentenceIndex,
+        snippet
+      );
+      updateBookmarkButton();
+      showToast(added ? `Bookmarked page ${state.currentPage} ★` : 'Bookmark removed');
+    });
+
+    $('readerBookmarksListBtn').addEventListener('click', () => {
+      if (!state.activePdf) return;
+      const prog = window.SunoStorage.getProgress(state.activePdf.id);
+      const bms = prog.bookmarks || [];
+      const container = $('bookmarksContainer');
+      if (!bms.length) {
+        container.innerHTML = '<div class="hint" style="text-align:center; padding:16px;">No bookmarks yet. Tap ☆ to save a page.</div>';
+      } else {
+        container.innerHTML = '';
+        bms.forEach((bm) => {
+          const div = document.createElement('div');
+          div.className = 'bm-item';
+          div.innerHTML = `
+            <div>
+              <strong>Page ${bm.page}</strong>
+              <div class="hint" style="margin-top:2px;">${escapeHtml(bm.label)}</div>
+            </div>
+            <span>›</span>
+          `;
+          div.onclick = () => {
+            closeModal('bookmarksModal');
+            loadReaderPage(bm.page, bm.sentence || 0, false);
+          };
+          container.appendChild(div);
+        });
+      }
+      openModal('bookmarksModal');
+    });
+
+    // Search inside PDF
+    $('readerSearchBtn').addEventListener('click', () => openModal('searchModal'));
+    $('pdfSearchForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const q = $('pdfSearchInput').value.trim();
+      const resBox = $('pdfSearchResults');
+      resBox.innerHTML = '<div class="hint" style="padding:10px;">Searching...</div>';
+      let matches = [];
+      if (state.activePdf && state.activePdf.isDemo) {
+        const needle = q.toLowerCase();
+        state.activePdf.pages.forEach((sents, pIdx) => {
+          sents.forEach((s, sIdx) => {
+            if (s.toLowerCase().includes(needle)) {
+              matches.push({ page: pIdx + 1, sentence: sIdx, snippet: s });
+            }
+          });
+        });
+      } else {
+        matches = await window.SunoPDFEngine.searchText(q);
+      }
+      if (!matches.length) {
+        resBox.innerHTML = '<div class="hint" style="padding:10px;">No matches found.</div>';
+        return;
+      }
+      resBox.innerHTML = '';
+      matches.forEach((m) => {
+        const div = document.createElement('div');
+        div.className = 'bm-item';
+        div.innerHTML = `
+          <div>
+            <strong>Page ${m.page}</strong>
+            <div class="hint" style="margin-top:2px;">${escapeHtml(m.snippet.slice(0, 100))}</div>
+          </div>
+          <span>›</span>
+        `;
+        div.onclick = () => {
+          closeModal('searchModal');
+          loadReaderPage(m.page, m.sentence, false);
+        };
+        resBox.appendChild(div);
+      });
+    });
+
+    // Player controls
+    $('playPauseBtn').addEventListener('click', async () => {
+      if (!state.activePdf) return;
+      if (!state.currentSentences.length) {
+        const pd = await ensurePageDataLoaded(state.currentPage);
+        syncActivePageState(state.currentPage, 0, 0);
+        if (pd && pd.isLikelyScanned && !pd.fromOcr) {
+          await triggerOcrForPage(state.currentPage, true);
+          return;
+        }
+      }
+      window.SunoTTS.togglePlayPause(state.currentSentences, state.activeSentenceIndex, {
+        title: state.activePdf.title,
+        pageNum: state.currentPage,
+        totalPages: state.numPages
+      }, state.activeWordIndex);
+    });
+    $('prevSentenceBtn').addEventListener('click', () => window.SunoTTS.prevSentence());
+    $('nextSentenceBtn').addEventListener('click', () => window.SunoTTS.nextSentence());
+
+    $('toggleNaturalBtn').addEventListener('click', () => {
+      window.SunoConfig.saveSettings({ voiceEngine: 'natural' });
+      syncPlayerControls();
+      $('settingVoiceEngine').value = 'natural';
+      if (window.SunoTTS.getState().isPlaying) {
+        startReading(state.activeSentenceIndex);
+      }
+      showToast('Switched to Natural Voice (Edge AI MP3)');
+    });
+
+    $('toggleDeviceBtn').addEventListener('click', () => {
+      window.SunoConfig.saveSettings({ voiceEngine: 'device' });
+      syncPlayerControls();
+      $('settingVoiceEngine').value = 'device';
+      if (window.SunoTTS.getState().isPlaying) {
+        startReading(state.activeSentenceIndex);
+      }
+      showToast('Switched to Device Voice (Offline / Robotic)');
+    });
+
+    $('speedCycleBtn').addEventListener('click', () => {
+      const cur = Number(window.SunoConfig.getSettings().speed) || 1.0;
+      const idx = SPEED_STEPS.findIndex((s) => s >= cur - 0.01);
+      const next = SPEED_STEPS[(idx + 1) % SPEED_STEPS.length];
+      window.SunoConfig.saveSettings({ speed: next });
+      $('settingSpeed').value = String(next);
+      syncPlayerControls();
+      if (window.SunoTTS.getState().isPlaying) {
+        startReading(state.activeSentenceIndex);
+      }
+    });
+
+    $('sleepTimerBtn').addEventListener('click', () => openModal('sleepModal'));
+    document.querySelectorAll('#sleepModal [data-sleep]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const mode = btn.dataset.sleep;
+        window.SunoTTS.setSleepTimer(mode);
+        closeModal('sleepModal');
+        showToast(mode === 'off' ? 'Sleep timer turned off' : mode === 'page' ? 'Will stop at end of page' : `Sleep timer set: ${mode} min`);
+      });
+    });
+
+    // PDF View / Text View toggle & manual OCR trigger
+    $('viewPdfModeBtn').addEventListener('click', async () => {
+      window.SunoConfig.saveSettings({ readerViewMode: 'pdf' });
+      syncReaderViewModeUI();
+      if (state.activePdf && !state.activePdf.isDemo) {
+        await ensurePdfPageRendered(state.currentPage);
+        scrollToPage(state.currentPage, 'auto');
+        highlightSentence(state.activeSentenceIndex, false);
+        highlightWord(state.currentPage, state.activeSentenceIndex, state.activeWordIndex, false);
+      }
+    });
+    $('viewTextModeBtn').addEventListener('click', () => {
+      window.SunoConfig.saveSettings({ readerViewMode: 'text' });
+      syncReaderViewModeUI();
+      scrollToPage(state.currentPage, 'auto');
+      highlightSentence(state.activeSentenceIndex, false);
+      highlightWord(state.currentPage, state.activeSentenceIndex, state.activeWordIndex, false);
+    });
+    $('rescanOcrBtn').addEventListener('click', () => triggerOcrForPage(state.currentPage, false));
+
+    // Re-fit rendered PDF pages cleanly when rotating phone / resizing browser
+    let resizeTimer = null;
+    window.addEventListener('resize', () => {
+      if (resizeTimer) clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(() => {
+        if (
+          state.view === 'reader' &&
+          state.activePdf &&
+          !state.activePdf.isDemo &&
+          (window.SunoConfig.getSettings().readerViewMode || 'pdf') === 'pdf'
+        ) {
+          const cur = state.currentPage;
+          state.renderedPages.clear();
+          ensurePdfPageRendered(cur);
+        }
+      }, 240);
+    });
+
+    // Settings persistence
+    const saveVoiceAndBackend = () => {
+      const prevSmartFilter = window.SunoConfig.getSettings().smartFilter !== false;
+      const nextSmartFilter = $('settingSmartFilter').value === 'true';
+
+      window.SunoConfig.saveSettings({
+        voiceEngine: $('settingVoiceEngine').value,
+        naturalPlaybackMode: $('settingNaturalMode').value,
+        voiceMode: $('settingVoiceMode').value,
+        hiVoice: $('settingHiVoice').value,
+        enVoice: $('settingEnVoice').value,
+        speed: Number($('settingSpeed').value) || 1.0,
+        autoNextPage: $('settingAutoNext').value === 'true',
+        ocrLang: $('settingOcrLang').value || 'eng+hin',
+        smartFilter: nextSmartFilter,
+        ttsBackendUrl: $('settingBackendUrl').value
+      });
+      syncPlayerControls();
+
+      // Reload overlays immediately if user toggled Smart Skip while a PDF is open
+      if (prevSmartFilter !== nextSmartFilter && state.activePdf && !state.activePdf.isDemo) {
+        window.SunoPDFEngine.clearPageCache();
+        state.pagesData.clear();
+        const cur = state.currentPage;
+        ensurePageDataLoaded(cur).then((pd) => {
+          renderPdfPageOverlay(cur, pd);
+          renderTextPageContent(cur, pd);
+          syncActivePageState(cur, 0, 0);
+        });
+      }
+      showToast('Settings saved! ✅');
+    };
+
+    $('saveSettingsBtn').addEventListener('click', saveVoiceAndBackend);
+    [
+      'settingVoiceEngine', 'settingNaturalMode', 'settingVoiceMode',
+      'settingHiVoice', 'settingEnVoice', 'settingSpeed', 'settingAutoNext',
+      'settingOcrLang', 'settingSmartFilter'
+    ].forEach((id) => {
+      $(id).addEventListener('change', saveVoiceAndBackend);
+    });
+
+    $('testBackendBtn').addEventListener('click', () => {
+      saveVoiceAndBackend();
+      testBackend();
+    });
+
+    $('saveCloudBtn').addEventListener('click', () => {
+      window.SunoConfig.saveSettings({
+        supabaseUrl: $('settingSupabaseUrl').value,
+        supabaseAnonKey: $('settingSupabaseKey').value,
+        supabaseBucket: $('settingSupabaseBucket').value || 'pdfs'
+      });
+      showToast('Cloud storage config saved! ☁️');
+      refreshLibrary();
+    });
+
+    // Smart App Install Flow (1-tap Android/Desktop Chrome + iPhone Safari guide)
+    let deferredInstallPrompt = null;
+    const isStandalone =
+      window.matchMedia('(display-mode: standalone)').matches ||
+      window.navigator.standalone === true;
+
+    const triggerInstall = async () => {
+      if (deferredInstallPrompt) {
+        deferredInstallPrompt.prompt();
+        const choice = await deferredInstallPrompt.userChoice;
+        if (choice && choice.outcome === 'accepted') {
+          showToast('SunoPDF App installed! 🎉');
+          $('installAppBtn').style.display = 'none';
+          $('settingsInstallBtn').style.display = 'none';
+        }
+        deferredInstallPrompt = null;
+      } else {
+        openModal('installModal');
+      }
+    };
+
+    if (!isStandalone) {
+      $('installAppBtn').style.display = 'inline-flex';
+      window.addEventListener('beforeinstallprompt', (e) => {
+        e.preventDefault();
+        deferredInstallPrompt = e;
+        $('installAppBtn').style.display = 'inline-flex';
+      });
+      window.addEventListener('appinstalled', () => {
+        showToast('SunoPDF App installed on your device! 🎉');
+        $('installAppBtn').style.display = 'none';
+        $('settingsInstallBtn').style.display = 'none';
+        deferredInstallPrompt = null;
+      });
+    } else {
+      $('settingsInstallBtn').style.display = 'none';
+    }
+
+    $('installAppBtn').addEventListener('click', triggerInstall);
+    $('settingsInstallBtn').addEventListener('click', triggerInstall);
+  }
+
+  /* ---- Init ---- */
+  function init() {
+    loadSettingsToUI();
+    setupTTSCallbacks();
+    bindEvents();
+    populateVoiceOptions();
+    refreshLibrary();
+    // Silently wake/warm the voice server right when the app opens!
+    if (window.SunoTTS && typeof window.SunoTTS.warmUpBackend === 'function') {
+      window.SunoTTS.warmUpBackend();
+    }
+
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('./sw.js').catch(() => {});
+    }
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', init);
+  } else {
+    init();
+  }
+})();

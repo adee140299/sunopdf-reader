@@ -1,0 +1,884 @@
+/**
+ * SunoPDF — PDF Engine: Visual Page Renderer + Exact Line BBox + Hindi/English OCR
+ *
+ * Features:
+ *  - Renders real PDF pages onto HiDPI <canvas> (Edge-style visual reading!)
+ *  - Extracts exact visual lines with normalized percentage bounding boxes ({x, y, w, h})
+ *  - Auto-runs free browser OCR (Tesseract.js v5, `eng+hin` / multi-language) on scanned/photo PDFs
+ *  - Caches OCR output in IndexedDB so revisiting scanned pages is instant
+ */
+(function (window) {
+  'use strict';
+
+  const PDFJS_WORKER_URL = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+  let activeDoc = null;
+  let activePdfId = null;
+  let pageDataCache = new Map();
+  let renderTasks = new Map(); // pageNum -> active PDF.js render task
+
+  // Reuse Tesseract worker across pages so traineddata downloads only once
+  let ocrWorker = null;
+  let ocrWorkerLang = null;
+  let activeOcrProgressCb = null;
+
+  function ensureWorker() {
+    if (typeof pdfjsLib !== 'undefined' && pdfjsLib.GlobalWorkerOptions) {
+      pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS_WORKER_URL;
+    }
+  }
+
+  /**
+   * Fast single-pass grayscale + contrast stretch on offscreen canvas (<5ms).
+   * Makes Hindi & English OCR faster and cleaner on lower resolution renders.
+   */
+  function enhanceCanvasForFastOcr(ctx, width, height) {
+    try {
+      const imgData = ctx.getImageData(0, 0, width, height);
+      const d = imgData.data;
+      for (let i = 0; i < d.length; i += 4) {
+        const lum = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+        // Push light backgrounds to white and dark ink crisply to black
+        const v = lum > 175 ? 255 : lum < 95 ? 0 : Math.round((lum - 95) * (255 / 80));
+        d[i] = v;
+        d[i + 1] = v;
+        d[i + 2] = v;
+      }
+      ctx.putImageData(imgData, 0, 0);
+    } catch (e) {}
+  }
+
+  function cancelAllRenders() {
+    renderTasks.forEach((task) => {
+      try { task.cancel(); } catch (e) {}
+    });
+    renderTasks.clear();
+  }
+
+  async function openDocument(arrayBuffer, pdfId) {
+    ensureWorker();
+    if (typeof pdfjsLib === 'undefined') {
+      throw new Error('PDF.js library failed to load. Check internet connection.');
+    }
+    cancelAllRenders();
+    if (activeDoc) {
+      try { await activeDoc.destroy(); } catch (e) {}
+      activeDoc = null;
+    }
+    pageDataCache.clear();
+    activePdfId = pdfId || null;
+
+    const loadingTask = pdfjsLib.getDocument({ data: new Uint8Array(arrayBuffer.slice(0)) });
+    activeDoc = await loadingTask.promise;
+    let defaultAspect = 1.414; // A4 fallback
+    try {
+      const p1 = await activeDoc.getPage(1);
+      const vp = p1.getViewport({ scale: 1.0 });
+      if (vp.width > 0) defaultAspect = vp.height / vp.width;
+    } catch (e) {}
+    return {
+      numPages: activeDoc.numPages,
+      defaultAspect
+    };
+  }
+
+  function getNumPages() {
+    return activeDoc ? activeDoc.numPages : 0;
+  }
+
+  /**
+   * Render a PDF page onto a visible <canvas> crisp for mobile/retina screens.
+   * Safe for multi-page continuous scrolling (tracks render tasks per page).
+   */
+  async function renderPageToCanvas(pageNum, canvas, containerWidth) {
+    if (!activeDoc || !canvas) return null;
+    const safePage = Math.max(1, Math.min(activeDoc.numPages, pageNum));
+    const page = await activeDoc.getPage(safePage);
+
+    if (renderTasks.has(safePage)) {
+      try { renderTasks.get(safePage).cancel(); } catch (e) {}
+      renderTasks.delete(safePage);
+    }
+
+    const baseViewport = page.getViewport({ scale: 1.0 });
+    const targetCssWidth = Math.max(260, Math.min(containerWidth || 760, 920));
+    const cssScale = targetCssWidth / baseViewport.width;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const viewport = page.getViewport({ scale: cssScale * dpr });
+
+    canvas.width = Math.round(viewport.width);
+    canvas.height = Math.round(viewport.height);
+    canvas.style.width = `${Math.round(targetCssWidth)}px`;
+    canvas.style.height = `${Math.round(baseViewport.height * cssScale)}px`;
+
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    const task = page.render({ canvasContext: ctx, viewport });
+    renderTasks.set(safePage, task);
+    try {
+      await task.promise;
+    } catch (err) {
+      if (err && err.name === 'RenderingCancelledException') return null;
+      throw err;
+    } finally {
+      if (renderTasks.get(safePage) === task) renderTasks.delete(safePage);
+    }
+
+    return {
+      cssWidth: Math.round(targetCssWidth),
+      cssHeight: Math.round(baseViewport.height * cssScale)
+    };
+  }
+
+  /**
+   * Detect median normal font height across boxes so giant drop-caps (e.g., big NCERT "अ")
+   * NEVER stretch the highlight box of the whole line!
+   */
+  function computeMedianHeight(boxes) {
+    if (!boxes.length) return 12;
+    const hs = boxes.map((b) => b.height).sort((a, b) => a - b);
+    return hs[Math.floor(hs.length / 2)] || 12;
+  }
+
+  /**
+   * Split a sorted baseline group whenever there's a large horizontal gutter gap
+   * (crucial so 2-column school PDFs never merge Left & Right column lines together!).
+   */
+  function splitLineGroupByGutter(items, vpW, medianH) {
+    items.sort((a, b) => a.x - b.x);
+    const segments = [];
+    const gapThreshold = Math.max(medianH * 2.1, vpW * 0.032);
+    let current = [items[0]];
+
+    for (let i = 1; i < items.length; i++) {
+      const prev = items[i - 1];
+      const cur = items[i];
+      const gap = cur.x - prev.xEnd;
+      if (gap > gapThreshold) {
+        segments.push(current);
+        current = [cur];
+      } else {
+        current.push(cur);
+      }
+    }
+    segments.push(current);
+    return segments;
+  }
+
+  /**
+   * Smart Multi-Column Reading Order (Left Column completely BEFORE Right Column!).
+   * Keeps full-width headers/titles at top and full-width footers at bottom.
+   * Works cleanly on BOTH text-based PDFs and Tesseract OCR scanned PDFs!
+   */
+  function orderLinesByColumns(lines) {
+    if (!lines || lines.length < 6) return lines;
+
+    // Inspect horizontal span of each line (in % of page width)
+    const metas = lines.map((line, idx) => {
+      const r = (line.rects && line.rects[0]) || { x: 0, y: idx * 2, w: 80, h: 2 };
+      return {
+        line,
+        x0: r.x,
+        x1: r.x + r.w,
+        y: r.y,
+        w: r.w,
+        h: r.h
+      };
+    });
+
+    // Try candidate vertical gutters between 42% and 58% of page width
+    let bestGutter = null;
+    let bestScore = 0;
+
+    for (let g = 42; g <= 58; g += 2) {
+      let leftCount = 0;
+      let rightCount = 0;
+      let crossingCount = 0;
+      for (const m of metas) {
+        if (m.x1 <= g + 3.5 && m.w < 56) leftCount += 1;
+        else if (m.x0 >= g - 3.5 && m.w < 56) rightCount += 1;
+        else crossingCount += 1;
+      }
+      // Valid 2-column page: substantial lines on BOTH left & right, relatively few crossing lines
+      if (leftCount >= 3 && rightCount >= 3 && crossingCount <= Math.max(4, metas.length * 0.45)) {
+        const score = Math.min(leftCount, rightCount) * 2 - crossingCount;
+        if (score > bestScore) {
+          bestScore = score;
+          bestGutter = g;
+        }
+      }
+    }
+
+    if (bestGutter === null) {
+      // Single-column page -> normal top-to-bottom order
+      return metas.sort((a, b) => a.y - b.y || a.x0 - b.x0).map((m) => m.line);
+    }
+
+    const leftCol = [];
+    const rightCol = [];
+    const spanning = [];
+
+    for (const m of metas) {
+      if (m.x1 <= bestGutter + 3.5 && m.w < 56) leftCol.push(m);
+      else if (m.x0 >= bestGutter - 3.5 && m.w < 56) rightCol.push(m);
+      else spanning.push(m);
+    }
+
+    leftCol.sort((a, b) => a.y - b.y || a.x0 - b.x0);
+    rightCol.sort((a, b) => a.y - b.y || a.x0 - b.x0);
+
+    const colStartY = Math.min(
+      leftCol[0] ? leftCol[0].y : Infinity,
+      rightCol[0] ? rightCol[0].y : Infinity
+    );
+    const colEndY = Math.max(
+      leftCol.length ? leftCol[leftCol.length - 1].y + leftCol[leftCol.length - 1].h : 0,
+      rightCol.length ? rightCol[rightCol.length - 1].y + rightCol[rightCol.length - 1].h : 0
+    );
+
+    const topSpan = spanning.filter((m) => m.y < colStartY - 0.5).sort((a, b) => a.y - b.y || a.x0 - b.x0);
+    const midSpan = spanning.filter((m) => m.y >= colStartY - 0.5 && m.y <= colEndY + 0.5).sort((a, b) => a.y - b.y || a.x0 - b.x0);
+    const botSpan = spanning.filter((m) => m.y > colEndY + 0.5).sort((a, b) => a.y - b.y || a.x0 - b.x0);
+
+    // Order: Top full-width title -> Left column completely -> Right column completely -> Mid/Bottom spans
+    return [...topSpan, ...leftCol, ...rightCol, ...midSpan, ...botSpan].map((m) => m.line);
+  }
+
+  /**
+   * Detect legacy non-Unicode Hindi fonts (Chanakya / KrutiDev / Walkman-Chanakya / Shivaji / DevLys)
+   * where PDF.js extracts garbled ASCII like "vkius" instead of Unicode Hindi "आपने"!
+   */
+  const LEGACY_HINDI_FONT_RE = /(?:kruti|chanakya|walkman|devlys|shivaji|kundli|sulekh|shusha|aps-c|dv-tt|agra|narad|prakriti|gyan|bharat|priya|sarala|surekh|dvbw)/i;
+  const COMMON_EN_STOPWORDS_RE = /^(?:the|and|for|that|with|this|from|have|not|are|was|you|can|will|about|when|your|what|which|their|there|would|could|should|been|into|more|some|than|then|them|they|were|also|just|only|other|after|before|because|chapter|page|habit|habits|book|time|life|one|two|three|in|of|to|is|it|on|at|by|or|as|an|be|we|he|she)$/i;
+  const GARBLED_HINDI_WORD_RE = /(?:[a-z][A-Z][a-z]|[a-z][;,.][a-z]|(?:vk|kk|iz|Hk|dk|ds|dh|fu|fo|gS|gks|fof|lg|D;k|dks|bl|dh|ls|es|us|ij|jk|rk|sa|pa|ek|tk|ok|yd))/;
+
+  function hasLegacyGarbledHindiEncoding(textContent, rawLines) {
+    // 1. Direct PDF font name match (instant & accurate for NCERT/school PDFs)
+    const styles = (textContent && textContent.styles) || {};
+    for (const fontKey of Object.keys(styles)) {
+      const fam = (styles[fontKey] && styles[fontKey].fontFamily) || '';
+      if (LEGACY_HINDI_FONT_RE.test(fam) || LEGACY_HINDI_FONT_RE.test(fontKey)) {
+        return true;
+      }
+    }
+
+    // 2. Statistical gibberish check (works even when font names are anonymized as F1, F2...)
+    const joined = (rawLines || []).map((l) => l.text).join(' ');
+    // If real Unicode Devanagari is already present, encoding is fine!
+    const devanagariChars = (joined.match(/[\u0900-\u097F]/g) || []).length;
+    const latinWords = (joined.match(/[A-Za-z;]{2,}/g) || []);
+    if (latinWords.length < 8) return false;
+    if (devanagariChars > latinWords.length * 2) return false;
+
+    let enStopHits = 0;
+    let garbledHits = 0;
+    for (const w of latinWords) {
+      const clean = w.toLowerCase().replace(/[^a-z]/g, '');
+      if (COMMON_EN_STOPWORDS_RE.test(clean)) enStopHits += 1;
+      if (GARBLED_HINDI_WORD_RE.test(w)) garbledHits += 1;
+    }
+
+    const enStopRatio = enStopHits / latinWords.length;
+    const garbledRatio = garbledHits / latinWords.length;
+
+    // Normal English books have ~25-45% stopwords; Chanakya/KrutiDev Hindi has <6% stopwords & lots of mixed-case/cluster tokens!
+    if (enStopRatio < 0.08 && (garbledRatio >= 0.14 || garbledHits >= 6)) {
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * Convert PDF.js textContent items into ordered visual lines with exact % highlight boxes.
+   * Properly separates 2-column school layouts & prevents giant drop-caps from stretching boxes!
+   */
+  function extractVisualLinesFromTextContent(textContent, viewport) {
+    const items = textContent.items || [];
+    const vpW = viewport.width || 1;
+    const vpH = viewport.height || 1;
+
+    const rawBoxes = [];
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      const str = (item.str || '').replace(/\s+/g, ' ');
+      if (!str.trim()) continue;
+
+      const tx = pdfjsLib.Util.transform(viewport.transform, item.transform);
+      const fontHeight = Math.max(6, Math.hypot(tx[2], tx[3]) || (item.height ? Math.abs(item.height * viewport.scale) : 12));
+      const x = tx[4];
+      const yBottom = tx[5];
+      const yTop = yBottom - fontHeight * 0.9;
+      const width = Math.max(4, (item.width || 0) * viewport.scale);
+      const height = fontHeight * 1.12;
+
+      rawBoxes.push({
+        str,
+        x,
+        yTop,
+        yBottom,
+        yMid: yTop + height / 2,
+        xEnd: x + width,
+        height
+      });
+    }
+
+    if (!rawBoxes.length) return [];
+
+    const medianH = computeMedianHeight(rawBoxes);
+    // Filter out extreme drop-cap decorative height when matching lines
+    const isDropCap = (b) => b.height > medianH * 2.1 && b.str.trim().length <= 2;
+
+    rawBoxes.sort((a, b) => {
+      const tol = Math.min(medianH, a.height, b.height) * 0.45;
+      if (Math.abs(a.yMid - b.yMid) > tol) return a.yMid - b.yMid;
+      return a.x - b.x;
+    });
+
+    // Group items lying on the same visual baseline (ignoring drop-caps for tolerance!)
+    const lineGroups = [];
+    for (const b of rawBoxes) {
+      if (isDropCap(b)) {
+        // Keep tiny single drop-cap separate so it doesn't balloon normal line height
+        continue;
+      }
+      const last = lineGroups[lineGroups.length - 1];
+      if (last) {
+        const tol = Math.min(medianH * 0.65, Math.max(last.avgH, b.height) * 0.45);
+        if (Math.abs(last.yMid - b.yMid) <= tol) {
+          last.items.push(b);
+          last.yMid = (last.yMid * (last.items.length - 1) + b.yMid) / last.items.length;
+          last.avgH = Math.min(medianH * 1.45, Math.max(last.avgH, b.height));
+          continue;
+        }
+      }
+      lineGroups.push({ items: [b], yMid: b.yMid, avgH: Math.min(b.height, medianH * 1.8) });
+    }
+
+    // Split each baseline group across column gutters so Left & Right columns NEVER merge!
+    const lines = [];
+    for (const group of lineGroups) {
+      const columnSegments = splitLineGroupByGutter(group.items, vpW, medianH);
+      for (const segItems of columnSegments) {
+        let text = '';
+        let minX = Infinity;
+        let minY = Infinity;
+        let maxX = -Infinity;
+        let maxY = -Infinity;
+        let prevEnd = null;
+        const charRanges = [];
+
+        for (const it of segItems) {
+          if (text && prevEnd !== null && it.x - prevEnd > it.height * 0.14 && !text.endsWith(' ') && !it.str.startsWith(' ')) {
+            text += ' ';
+          }
+          const itemWidth = Math.max(2, it.xEnd - it.x);
+          const itemLen = Math.max(1, it.str.length);
+          const startOffset = text.length;
+          text += it.str;
+          charRanges.push({
+            start: startOffset,
+            end: startOffset + it.str.length,
+            x: it.x,
+            w: itemWidth,
+            len: itemLen,
+            yTop: it.yTop,
+            height: it.height
+          });
+          prevEnd = it.xEnd;
+          if (it.x < minX) minX = it.x;
+          if (it.yTop < minY) minY = it.yTop;
+          if (it.xEnd > maxX) maxX = it.xEnd;
+          if (it.yTop + it.height > maxY) maxY = it.yTop + it.height;
+        }
+
+        const cleaned = text.replace(/\s+/g, ' ').trim();
+        if (!cleaned) continue;
+
+        // Cap vertical box cleanly against normal line height so highlights never overlap adjacent lines!
+        const cappedH = Math.min(maxY - minY, Math.max(medianH * 1.55, segItems[0].height * 1.25));
+        const padX = 1.5;
+        const xPct = Math.max(0, ((minX - padX) / vpW) * 100);
+        const yPct = Math.max(0, (minY / vpH) * 100);
+        const wPct = Math.min(100 - xPct, ((maxX - minX + padX * 2) / vpW) * 100);
+        const hPct = Math.min(100 - yPct, (cappedH / vpH) * 100);
+
+        const words = [];
+        const linePixelW = Math.max(4, maxX - minX);
+        const totalStrLen = Math.max(1, cleaned.length);
+        let cursor = 0;
+        const tokens = cleaned.split(' ');
+        tokens.forEach((tok) => {
+          if (!tok) return;
+          const idxInRaw = text.indexOf(tok, cursor);
+          let wxPct;
+          let wwPct;
+          let wyPct = yPct;
+          let whPct = hPct;
+          if (idxInRaw >= 0 && charRanges.length) {
+            const hit = charRanges.find((r) => idxInRaw >= r.start && idxInRaw < r.end);
+            if (hit) {
+              const relStart = (idxInRaw - hit.start) / hit.len;
+              const relLen = Math.min(hit.len - (idxInRaw - hit.start), tok.length) / hit.len;
+              const startPx = hit.x + hit.w * relStart;
+              const endPx = Math.min(maxX, startPx + Math.max(4, hit.w * relLen));
+              wxPct = Math.max(0, ((startPx - 1) / vpW) * 100);
+              wwPct = Math.min(100 - wxPct, ((endPx - startPx + 2) / vpW) * 100);
+              const ownH = Math.min(hit.height * 1.12, medianH * 1.45);
+              wyPct = Math.max(0, (hit.yTop / vpH) * 100);
+              whPct = Math.min(100 - wyPct, (ownH / vpH) * 100);
+            }
+            cursor = idxInRaw + tok.length;
+          }
+          if (wxPct === undefined) {
+            const startPx = minX + (Math.max(0, cursor) / totalStrLen) * linePixelW;
+            const widthPx = Math.max(6, (tok.length / totalStrLen) * linePixelW);
+            wxPct = Math.max(0, ((startPx - 1) / vpW) * 100);
+            wwPct = Math.min(100 - wxPct, ((widthPx + 2) / vpW) * 100);
+          }
+          words.push({
+            text: tok,
+            x: round2(wxPct),
+            y: round2(wyPct),
+            w: round2(Math.max(0.6, wwPct)),
+            h: round2(Math.max(0.6, whPct))
+          });
+        });
+
+        lines.push({
+          text: cleaned,
+          rects: [{ x: round2(xPct), y: round2(yPct), w: round2(wPct), h: round2(hPct) }],
+          words
+        });
+      }
+    }
+
+    return orderLinesByColumns(lines);
+  }
+
+  function round2(n) {
+    return Math.round(n * 100) / 100;
+  }
+
+  // Regex patterns for non-book clutter (watermarks, URLs, page numbers, divider symbols)
+  const URL_OR_DOMAIN_RE = /\b(?:https?:\/\/|www\.|bit\.ly\/|t\.me\/|tinyurl\.com\/|[a-z0-9-]+\.(?:com|org|net|in|co|io|info|edu|gov|me|xyz|pdf)(?:\/\S*)?)/i;
+  const EMAIL_RE = /\b[\w.+-]+@[\w-]+\.[\w.-]+\b/i;
+  const PAGE_NUM_ONLY_RE = /^[\s\-–—|•·\[\]().,/\\]*\d{1,5}[\s\-–—|•·\[\]().,/\\]*$/;
+  const PAGE_LABEL_RE = /^(?:page|pg|p\.?|पृष्ठ|पेज)\s*\d{1,5}(?:\s*(?:of|\/|का)\s*\d{1,5})?[\s\-–—|.]*$/i;
+  const WATERMARK_PHRASE_RE = /\b(?:downloaded\s+from|courtesy\s+of|all\s+rights\s+reserved|copyright\s*©|free\s+e-?books?|visit\s+us|join\s+telegram|oceanofpdf|z-?lib(?:rary)?|pdfdrive|epubpub|libgen|hindustanbooks|manybooks)\b/i;
+  const SYMBOL_ONLY_RE = /^[\s\-–—_=*~•·.…,;:!?|/\\()[\]{}<>@#$%^&+'"`]+$/;
+
+  /**
+   * Decide whether an extracted line is non-book clutter that should be skipped during Read Aloud.
+   * Example skipped lines:
+   *   - "2  www.hindustanbooks.com"
+   *   - "14", "- 14 -", "Page 14 of 290"
+   *   - Running short margins/watermarks at top (<8%) or bottom (>90%) of the page
+   *   - Decorative symbol dividers ("***", "-----")
+   */
+  function isJunkReadingLine(line) {
+    if (!line || !line.text) return true;
+    const txt = line.text.trim();
+    if (!txt) return true;
+
+    // 1. Divider/punctuation-only lines or single isolated non-letter symbols
+    if (SYMBOL_ONLY_RE.test(txt)) return true;
+
+    // 2. Pure page numbers & "Page 12 of 290"
+    if (PAGE_NUM_ONLY_RE.test(txt) || PAGE_LABEL_RE.test(txt)) return true;
+
+    // 3. Website URLs, emails, and common watermark phrases
+    const yPct = line.rects && line.rects[0] ? line.rects[0].y : 50;
+    const isMargin = yPct < 10 || yPct > 88;
+    const hasUrl = URL_OR_DOMAIN_RE.test(txt);
+    const hasEmail = EMAIL_RE.test(txt);
+    const hasWatermark = WATERMARK_PHRASE_RE.test(txt);
+
+    // Strip URL/email/numbers and check if any real book sentence remains
+    const stripped = txt
+      .replace(URL_OR_DOMAIN_RE, '')
+      .replace(EMAIL_RE, '')
+      .replace(WATERMARK_PHRASE_RE, '')
+      .replace(/[\d\s\-–—|•·\[\]().,/\\:]+/g, '')
+      .trim();
+
+    if ((hasUrl || hasEmail || hasWatermark) && stripped.length < 18) {
+      return true;
+    }
+
+    // 4. Short running margin headers/footers (e.g., "2  ATOMIC HABITS", "CHAPTER 1   14")
+    if (isMargin && txt.length <= 42) {
+      // Margin line that starts or ends with a standalone number and isn't a real sentence
+      const hasEdgePageNum = /^\d{1,4}\s+\S/.test(txt) || /\S\s+\d{1,4}$/.test(txt);
+      const endsWithSentencePunct = /[.!?।]$/.test(txt);
+      if ((hasEdgePageNum && !endsWithSentencePunct) || hasUrl || hasEmail || hasWatermark) {
+        return true;
+      }
+      // Single very short uppercase margin title without sentence punctuation
+      if (!endsWithSentencePunct && txt === txt.toUpperCase() && txt.length <= 32 && /[A-Z]/.test(txt)) {
+        return true;
+      }
+    }
+
+    // 5. Remove tiny isolated watermark tokens containing URLs anywhere on the page if standalone
+    if (hasUrl && txt.split(/\s+/).length <= 4) {
+      return true;
+    }
+
+    return false;
+  }
+
+  /**
+   * Filter non-book clutter lines while keeping genuine book text intact.
+   * Also strips trailing/leading inline URL/watermark tokens on mixed lines if needed.
+   */
+  function filterBookLines(lines) {
+    const enabled = !(window.SunoConfig && window.SunoConfig.getSettings().smartFilter === false);
+    if (!enabled) return lines;
+    return (lines || []).filter((line) => !isJunkReadingLine(line));
+  }
+
+  /**
+   * Sample a few pages to decide if this PDF is mostly text-based (normal ebook)
+   * or mostly scanned photos (needs batch OCR).
+   */
+  async function isMostlyScannedDocument() {
+    if (!activeDoc) return false;
+    const total = activeDoc.numPages;
+    const samplePages = [];
+    const step = Math.max(1, Math.floor(total / 5));
+    for (let p = 1; p <= total && samplePages.length < 5; p += step) {
+      samplePages.push(p);
+    }
+    if (total > 1 && !samplePages.includes(Math.min(2, total))) {
+      samplePages.push(Math.min(2, total));
+    }
+
+    let textPages = 0;
+    for (const p of samplePages) {
+      try {
+        const page = await activeDoc.getPage(p);
+        const vp = page.getViewport({ scale: 1.0 });
+        const tc = await page.getTextContent();
+        const chars = (tc.items || []).reduce((acc, it) => acc + (it.str || '').trim().length, 0);
+        if (chars >= 40) {
+          const sampleLines = extractVisualLinesFromTextContent(tc, vp);
+          if (hasLegacyGarbledHindiEncoding(tc, sampleLines)) {
+            // Legacy KrutiDev/Chanakya NCERT PDF -> treat like scanned book so OCR extracts real Unicode Hindi!
+            continue;
+          }
+          textPages += 1;
+        }
+      } catch (e) {}
+    }
+    // If no sampled page has clean Unicode selectable text, treat as scanned/OCR book!
+    return textPages === 0;
+  }
+
+  /**
+   * Extract text-based page data (fast). Marks `isLikelyScanned` if page is an image/photo.
+   */
+  async function extractPage(pageNum, ocrLang) {
+    if (!activeDoc) throw new Error('No PDF opened.');
+    const safePage = Math.max(1, Math.min(activeDoc.numPages, pageNum));
+    const cacheKey = `${safePage}`;
+    if (pageDataCache.has(cacheKey)) {
+      return pageDataCache.get(cacheKey);
+    }
+
+    const page = await activeDoc.getPage(safePage);
+    const viewport = page.getViewport({ scale: 1.0 });
+    const textContent = await page.getTextContent();
+    const rawLines = extractVisualLinesFromTextContent(textContent, viewport);
+    const unfilteredChars = rawLines.map((l) => l.text).join('').replace(/\s/g, '').length;
+    const isGarbledHindi = hasLegacyGarbledHindiEncoding(textContent, rawLines);
+    const lines = isGarbledHindi ? [] : filterBookLines(rawLines);
+    const rawText = lines.map((l) => l.text).join('\n').trim();
+    // Mark as needing OCR if page has no embedded text OR uses broken legacy Hindi ASCII fonts (e.g. "vkius")
+    const isLikelyScanned = unfilteredChars < 15 || isGarbledHindi;
+    const isEmptyOrImageOnly = lines.length === 0;
+
+    // If page looks scanned, check persistent IndexedDB OCR cache right away
+    if (isLikelyScanned && activePdfId && window.SunoStorage && window.SunoStorage.getOcrCache) {
+      const lang = ocrLang || (window.SunoConfig && window.SunoConfig.getSettings().ocrLang) || 'eng+hin';
+      const cachedOcr = await window.SunoStorage.getOcrCache(activePdfId, safePage, lang);
+      if (cachedOcr && Array.isArray(cachedOcr.lines) && cachedOcr.lines.length) {
+        const cleanOcrLines = filterBookLines(cachedOcr.lines);
+        const result = {
+          pageNum: safePage,
+          lines: cleanOcrLines,
+          sentences: cleanOcrLines.map((l) => l.text),
+          rawText: cleanOcrLines.map((l) => l.text).join('\n'),
+          isLikelyScanned: true,
+          isEmptyOrImageOnly: cleanOcrLines.length === 0,
+          fromOcr: true,
+          ocrLang: lang
+        };
+        pageDataCache.set(cacheKey, result);
+        return result;
+      }
+    }
+
+    const result = {
+      pageNum: safePage,
+      lines,
+      sentences: lines.map((l) => l.text),
+      rawText,
+      isLikelyScanned,
+      isEmptyOrImageOnly,
+      fromOcr: false
+    };
+
+    if (!isLikelyScanned) {
+      pageDataCache.set(cacheKey, result);
+    }
+    return result;
+  }
+
+  /**
+   * Initialize or reuse Tesseract.js v5 worker for the requested OCR language (`eng+hin`, etc.).
+   */
+  async function getOcrWorker(lang, onProgress) {
+    if (typeof Tesseract === 'undefined') {
+      throw new Error('OCR engine (Tesseract.js) failed to load. Check your internet connection.');
+    }
+    activeOcrProgressCb = onProgress || null;
+    if (ocrWorker && ocrWorkerLang === lang) {
+      return ocrWorker;
+    }
+    if (ocrWorker) {
+      try { await ocrWorker.terminate(); } catch (e) {}
+      ocrWorker = null;
+      ocrWorkerLang = null;
+    }
+
+    activeOcrProgressCb && activeOcrProgressCb({ status: `Loading ${lang} OCR model (first time only)...`, progress: 0.08 });
+    ocrWorker = await Tesseract.createWorker(lang, 1, {
+      logger: (m) => {
+        if (!activeOcrProgressCb || !m) return;
+        const pct = typeof m.progress === 'number' ? m.progress : 0;
+        let label = m.status || 'Scanning...';
+        if (label.includes('loading tesseract')) label = 'Starting OCR engine...';
+        else if (label.includes('loading language')) label = `Downloading ${lang} pack...`;
+        else if (label.includes('initializing')) label = 'Preparing scanner...';
+        else if (label.includes('recognizing')) label = 'Scanning text...';
+        activeOcrProgressCb({ status: label, progress: pct });
+      }
+    });
+    try {
+      await ocrWorker.setParameters({
+        tessedit_pageseg_mode: '3' // fast automatic page segmentation
+      });
+    } catch (e) {}
+    ocrWorkerLang = lang;
+    return ocrWorker;
+  }
+
+  /**
+   * Run FAST OCR on a scanned / photo-based PDF page and return exact line + word bounding boxes.
+   * Lower optimal scale (1.4x / max 1500px) + grayscale contrast boost gives ~2-3x faster speed.
+   */
+  async function runOcrOnPage(pageNum, lang, onProgress) {
+    if (!activeDoc) throw new Error('No PDF opened.');
+    const safePage = Math.max(1, Math.min(activeDoc.numPages, pageNum));
+    const useLang = lang || (window.SunoConfig && window.SunoConfig.getSettings().ocrLang) || 'eng+hin';
+
+    const page = await activeDoc.getPage(safePage);
+    const baseVp = page.getViewport({ scale: 1.0 });
+    const desiredScale = 1.4;
+    const maxDim = 1500;
+    const safeScale = Math.min(desiredScale, maxDim / Math.max(baseVp.width, baseVp.height, 1));
+    const vp = page.getViewport({ scale: safeScale });
+
+    const offCanvas = document.createElement('canvas');
+    offCanvas.width = Math.round(vp.width);
+    offCanvas.height = Math.round(vp.height);
+    const ctx = offCanvas.getContext('2d', { willReadFrequently: true });
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, offCanvas.width, offCanvas.height);
+
+    onProgress && onProgress({ status: 'Rendering page...', progress: 0.05 });
+    await page.render({ canvasContext: ctx, viewport: vp }).promise;
+    enhanceCanvasForFastOcr(ctx, offCanvas.width, offCanvas.height);
+
+    const worker = await getOcrWorker(useLang, onProgress);
+    const { data } = await worker.recognize(offCanvas);
+    activeOcrProgressCb = null;
+
+    const w = offCanvas.width || 1;
+    const h = offCanvas.height || 1;
+    const ocrLines = [];
+    const rawWords = Array.isArray(data.words) ? data.words : [];
+
+    (data.lines || []).forEach((line) => {
+      const txt = (line.text || '').replace(/\s+/g, ' ').trim();
+      if (!txt || txt.length < 2) return;
+      if (typeof line.confidence === 'number' && line.confidence < 25 && txt.length < 4) return;
+      const b = line.bbox || { x0: 0, y0: 0, x1: w, y1: 0 };
+      const xPct = Math.max(0, (b.x0 / w) * 100);
+      const yPct = Math.max(0, (b.y0 / h) * 100);
+      const wPct = Math.min(100 - xPct, ((b.x1 - b.x0) / w) * 100);
+      const hPct = Math.min(100 - yPct, ((b.y1 - b.y0) / h) * 100);
+
+      // Attach exact Tesseract word bounding boxes belonging to this line
+      const lineWords = [];
+      rawWords.forEach((wd) => {
+        const wtxt = (wd.text || '').trim();
+        if (!wtxt || !wd.bbox) return;
+        const wMidY = (wd.bbox.y0 + wd.bbox.y1) / 2;
+        const wMidX = (wd.bbox.x0 + wd.bbox.x1) / 2;
+        if (wMidY >= b.y0 - 4 && wMidY <= b.y1 + 4 && wMidX >= b.x0 - 4 && wMidX <= b.x1 + 4) {
+          const wx = Math.max(0, (wd.bbox.x0 / w) * 100);
+          const wy = Math.max(0, (wd.bbox.y0 / h) * 100);
+          lineWords.push({
+            text: wtxt,
+            x: round2(wx),
+            y: round2(wy),
+            w: round2(Math.min(100 - wx, ((wd.bbox.x1 - wd.bbox.x0) / w) * 100)),
+            h: round2(Math.min(100 - wy, ((wd.bbox.y1 - wd.bbox.y0) / h) * 100))
+          });
+        }
+      });
+
+      // Fallback to line.text proportional splits if Tesseract word list missed words
+      const finalWords = lineWords.length
+        ? lineWords
+        : txt.split(' ').filter(Boolean).map((tok, idx, arr) => ({
+            text: tok,
+            x: round2(xPct + (idx / Math.max(1, arr.length)) * wPct),
+            y: round2(yPct),
+            w: round2(Math.max(0.6, wPct / Math.max(1, arr.length))),
+            h: round2(hPct)
+          }));
+
+      ocrLines.push({
+        text: txt,
+        rects: [{ x: round2(xPct), y: round2(yPct), w: round2(wPct), h: round2(hPct) }],
+        words: finalWords
+      });
+    });
+
+    if (!ocrLines.length && data.text && data.text.trim()) {
+      data.text.split(/\n+/).forEach((t) => {
+        const cleaned = t.trim();
+        if (cleaned) ocrLines.push({ text: cleaned, rects: [] });
+      });
+    }
+
+    const orderedOcrLines = orderLinesByColumns(ocrLines);
+    const cleanedOcrLines = filterBookLines(orderedOcrLines);
+    const result = {
+      pageNum: safePage,
+      lines: cleanedOcrLines,
+      sentences: cleanedOcrLines.map((l) => l.text),
+      rawText: cleanedOcrLines.map((l) => l.text).join('\n'),
+      isLikelyScanned: true,
+      isEmptyOrImageOnly: cleanedOcrLines.length === 0,
+      fromOcr: true,
+      ocrLang: useLang
+    };
+
+    pageDataCache.set(`${safePage}`, result);
+    if (activePdfId && orderedOcrLines.length && window.SunoStorage && window.SunoStorage.saveOcrCache) {
+      await window.SunoStorage.saveOcrCache(activePdfId, safePage, useLang, { lines: orderedOcrLines });
+    }
+
+    return result;
+  }
+
+  /**
+   * Detect primary script of a line (for auto Hindi / English / Multi-language voices).
+   */
+  function detectLanguage(text) {
+    if (/[\u0900-\u097F]/.test(text)) return 'hi-IN';
+    if (/[\u0980-\u09FF]/.test(text)) return 'bn-IN';
+    if (/[\u0A80-\u0AFF]/.test(text)) return 'gu-IN';
+    if (/[\u0B80-\u0BFF]/.test(text)) return 'ta-IN';
+    if (/[\u0C00-\u0C7F]/.test(text)) return 'te-IN';
+    if (/[\u0C80-\u0CFF]/.test(text)) return 'kn-IN';
+    if (/[\u0D00-\u0D7F]/.test(text)) return 'ml-IN';
+    if (/[\u0600-\u06FF]/.test(text)) return 'ur-PK';
+    if (/[\u3040-\u30FF\u4E00-\u9FFF]/.test(text)) return 'ja-JP';
+    return 'en-IN';
+  }
+
+  async function searchText(query, maxMatches = 20) {
+    if (!activeDoc || !query.trim()) return [];
+    const needle = query.trim().toLowerCase();
+    const matches = [];
+    for (let p = 1; p <= activeDoc.numPages; p++) {
+      const pageData = await extractPage(p);
+      for (let i = 0; i < pageData.sentences.length; i++) {
+        if (pageData.sentences[i].toLowerCase().includes(needle)) {
+          matches.push({ page: p, sentence: i, snippet: pageData.sentences[i] });
+          if (matches.length >= maxMatches) return matches;
+        }
+      }
+    }
+    return matches;
+  }
+
+  function closeDocument() {
+    cancelAllRenders();
+    if (activeDoc) {
+      try { activeDoc.destroy(); } catch (e) {}
+      activeDoc = null;
+    }
+    activePdfId = null;
+    pageDataCache.clear();
+  }
+
+  /**
+   * Generate a lightweight JPEG cover thumbnail from Page 1 of a PDF ArrayBuffer.
+   * Uses a separate temporary PDF.js document so it never interrupts an open Reader PDF.
+   */
+  async function generateCoverThumbnail(arrayBuffer, targetWidth = 200) {
+    ensureWorker();
+    if (typeof pdfjsLib === 'undefined' || !arrayBuffer) return '';
+    let tempDoc = null;
+    try {
+      const loadingTask = pdfjsLib.getDocument({ data: new Uint8Array(arrayBuffer.slice(0)) });
+      tempDoc = await loadingTask.promise;
+      const page = await tempDoc.getPage(1);
+      const baseVp = page.getViewport({ scale: 1.0 });
+      const scale = targetWidth / Math.max(1, baseVp.width);
+      const vp = page.getViewport({ scale });
+
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(vp.width));
+      canvas.height = Math.max(1, Math.round(vp.height));
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      await page.render({ canvasContext: ctx, viewport: vp }).promise;
+      return canvas.toDataURL('image/jpeg', 0.8);
+    } catch (e) {
+      console.warn('Cover thumbnail generation skipped:', e);
+      return '';
+    } finally {
+      if (tempDoc) {
+        try { await tempDoc.destroy(); } catch (e) {}
+      }
+    }
+  }
+
+  function clearPageCache() {
+    pageDataCache.clear();
+  }
+
+  window.SunoPDFEngine = {
+    openDocument,
+    closeDocument,
+    getNumPages,
+    renderPageToCanvas,
+    extractPage,
+    runOcrOnPage,
+    isMostlyScannedDocument,
+    clearPageCache,
+    generateCoverThumbnail,
+    detectLanguage,
+    searchText
+  };
+})(window);

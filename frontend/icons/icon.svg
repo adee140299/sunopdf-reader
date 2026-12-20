@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#4f46e5"/>
+      <stop offset="100%" stop-color="#0ea5e9"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
+  <!-- Document card -->
+  <path d="M132 104h164l84 84v212a24 24 0 0 1-24 24H132a24 24 0 0 1-24-24V128a24 24 0 0 1 24-24z" fill="#ffffff"/>
+  <path d="M296 104v60a24 24 0 0 0 24 24h60z" fill="#dbeafe"/>
+  <!-- Text lines -->
+  <rect x="148" y="216" width="124" height="16" rx="8" fill="#cbd5e1"/>
+  <rect x="148" y="256" width="108" height="16" rx="8" fill="#cbd5e1"/>
+  <rect x="148" y="296" width="144" height="16" rx="8" fill="#cbd5e1"/>
+  <rect x="148" y="336" width="96" height="16" rx="8" fill="#4f46e5"/>
+  <!-- Sound waves badge -->
+  <circle cx="348" cy="340" r="68" fill="#0f172a"/>
+  <path d="M326 322v36M348 308v64M370 326v28" stroke="#38bdf8" stroke-width="14" stroke-linecap="round"/>
+</svg>

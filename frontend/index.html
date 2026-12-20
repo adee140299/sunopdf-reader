@@ -1,0 +1,474 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#4f46e5" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="SunoPDF" />
+  <title>SunoPDF — Voice PDF Reader (Hindi & English)</title>
+
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
+  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
+  <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png" />
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+Devanagari:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./styles.css?v=2.0" />
+</head>
+<body>
+  <!-- Top Header -->
+  <header class="app-header">
+    <div class="brand">
+      <img src="./icons/icon.svg" alt="SunoPDF Logo" />
+      <div>
+        <div class="brand-title">SunoPDF</div>
+        <div class="brand-sub">Hindi &amp; English Read Aloud</div>
+      </div>
+    </div>
+    <div class="header-actions">
+      <button class="icon-btn" id="installAppBtn" title="Install SunoPDF App" style="display:none;">📲</button>
+      <button class="icon-btn" id="themeToggleBtn" title="Toggle Dark/Light Theme">🌙</button>
+      <button class="icon-btn primary" id="openUploadBtn">+ Add PDF</button>
+    </div>
+  </header>
+
+  <!-- Main Views -->
+  <main class="main-content" id="mainContent">
+
+    <!-- ==================== VIEW 1: LIBRARY ==================== -->
+    <section id="view-library" class="view active">
+      <div class="stats-row">
+        <div class="stat-card">
+          <div class="stat-label">Stored PDFs</div>
+          <div class="stat-value" id="statCount">0</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Device Used</div>
+          <div class="stat-value" id="statSize">0 KB</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Cloud Sync</div>
+          <div class="stat-value" id="statCloud">Off</div>
+        </div>
+      </div>
+
+      <div class="toolbar">
+        <input type="search" id="librarySearch" class="input" placeholder="Search PDFs by title or folder..." />
+        <button class="icon-btn" id="refreshLibraryBtn" title="Refresh Library">↻</button>
+      </div>
+
+      <div class="chip-row" id="folderChips">
+        <button class="chip active" data-folder="all">All</button>
+      </div>
+
+      <div id="pdfList" class="pdf-list"></div>
+
+      <div id="emptyLibrary" class="empty-state" style="display: none;">
+        <div class="emoji">🎧</div>
+        <h3>No PDFs stored yet</h3>
+        <p>
+          Add any Hindi, English, or multi-language PDF to listen with <strong>Edge-like Natural Voices</strong>
+          (even when screen is OFF/locked) or instant <strong>Offline Device Voice</strong>.
+        </p>
+        <div style="display:flex; gap:10px; justify-content:center; flex-wrap:wrap;">
+          <button class="btn primary" id="emptyUploadBtn">+ Upload Your First PDF</button>
+          <button class="btn" id="tryDemoBtn">▶ Try Hindi + English Demo</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 2: READER ==================== -->
+    <section id="view-reader" class="view">
+      <div id="readerEmpty" class="empty-state">
+        <div class="emoji">📖</div>
+        <h3>Select a PDF to Read Aloud</h3>
+        <p>Open any PDF from your Library to start listening with highlighting, auto-resume, and lock-screen audio controls.</p>
+        <button class="btn primary" id="goToLibraryBtn">Go to Library</button>
+      </div>
+
+      <div id="readerActive" style="display: none;">
+        <div class="reader-header">
+          <div style="min-width: 0; flex: 1;">
+            <div class="reader-doc-title" id="readerDocTitle">Document</div>
+            <div class="brand-sub" id="readerDocMeta">Page 1 of 1</div>
+          </div>
+          <button class="icon-btn" id="readerBookmarkBtn" title="Bookmark this page">☆</button>
+          <button class="icon-btn" id="readerBookmarksListBtn" title="View Bookmarks">📑</button>
+          <button class="icon-btn" id="readerSearchBtn" title="Search inside PDF">🔍</button>
+        </div>
+
+        <div class="reader-page-controls">
+          <button class="btn sm" id="prevPageBtn">‹ Prev</button>
+          <div class="page-pill">
+            <span>Page</span>
+            <input type="number" id="pageNumberInput" class="page-input" min="1" value="1" />
+            <span id="totalPagesLabel">/ 1</span>
+          </div>
+          <button class="btn sm" id="nextPageBtn">Next ›</button>
+        </div>
+
+        <div class="reader-toolbar-row" id="readerToolbarRow">
+          <div class="view-mode-toggle" role="group" aria-label="View Mode">
+            <button type="button" id="viewPdfModeBtn" class="active">📄 PDF View</button>
+            <button type="button" id="viewTextModeBtn">📝 Text View</button>
+          </div>
+          <div style="display:flex; align-items:center; gap:6px;">
+            <span class="ocr-badge" id="ocrBadge" style="display:none;">✓ OCR</span>
+            <button type="button" class="btn sm" id="rescanOcrBtn" title="Scan page with Hindi + English OCR">🔍 Scan OCR</button>
+          </div>
+        </div>
+
+        <div class="ocr-status-bar" id="ocrStatusBar" style="display:none;">
+          <div class="ocr-status-top">
+            <span id="ocrStatusText">Scanning scanned PDF page...</span>
+            <span id="ocrStatusPct">0%</span>
+          </div>
+          <div class="ocr-progress-track">
+            <div class="ocr-progress-fill" id="ocrProgressFill"></div>
+          </div>
+        </div>
+
+        <!-- Edge-style continuous FULL PDF (all pages vertically stacked, lazy rendered) -->
+        <div class="pdf-canvas-wrapper" id="pdfCanvasWrapper" style="display:none;"></div>
+
+        <div class="reader-surface" id="readerTextContainer">
+          <!-- Continuous text pages / clickable words rendered here -->
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 3: SETTINGS ==================== -->
+    <section id="view-settings" class="view">
+      <!-- Voice Engine -->
+      <div class="settings-card">
+        <h3>🎙️ Voice Engine &amp; Languages</h3>
+        <p class="settings-desc">
+          Switch anytime between <strong>Natural Voice (Edge Neural MP3)</strong> for lock-screen playback and
+          <strong>Device Voice (Offline / Robotic)</strong> for instant zero-server reading.
+        </p>
+
+        <div class="field">
+          <label for="settingVoiceEngine">Default Voice Engine</label>
+          <select id="settingVoiceEngine" class="select">
+            <option value="natural">Natural (Edge AI MP3 — Works on Lock Screen)</option>
+            <option value="device">Device / Robotic (Built-in Offline TTS)</option>
+          </select>
+        </div>
+
+        <div class="field">
+          <label for="settingNaturalMode">Natural Voice Playback Mode</label>
+          <select id="settingNaturalMode" class="select">
+            <option value="page">Continuous Page Audio (Best for iPhone/Android Lock Screen)</option>
+            <option value="sentence">Sentence-by-Sentence (Exact Highlighting)</option>
+          </select>
+        </div>
+
+        <div class="field">
+          <label for="settingVoiceMode">Read Aloud Language Mode</label>
+          <select id="settingVoiceMode" class="select">
+            <option value="auto">Auto-Detect (Hindi + English Mix + Indian Scripts)</option>
+          </select>
+          <div class="hint">
+            Auto-Detect automatically switches between your Hindi and English voices whenever a PDF mixes both languages!
+          </div>
+        </div>
+
+        <div class="field-row">
+          <div class="field">
+            <label for="settingHiVoice">Hindi Voice (Auto-Detect)</label>
+            <select id="settingHiVoice" class="select">
+              <option value="hi-IN-SwaraNeural">Swara (Female)</option>
+              <option value="hi-IN-MadhurNeural">Madhur (Male)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="settingEnVoice">English Voice (Auto-Detect)</label>
+            <select id="settingEnVoice" class="select">
+              <option value="en-IN-NeerjaNeural">Neerja India (Female)</option>
+              <option value="en-IN-NeerjaExpressiveNeural">Neerja Expressive</option>
+              <option value="en-IN-PrabhatNeural">Prabhat India (Male)</option>
+              <option value="en-US-AriaNeural">Aria US (Female)</option>
+              <option value="en-US-GuyNeural">Guy US (Male)</option>
+              <option value="en-GB-SoniaNeural">Sonia UK (Female)</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="field-row">
+          <div class="field">
+            <label for="settingSpeed">Reading Speed</label>
+            <select id="settingSpeed" class="select">
+              <option value="0.75">0.75x (Slow)</option>
+              <option value="0.9">0.9x</option>
+              <option value="1">1.0x (Normal)</option>
+              <option value="1.15">1.15x</option>
+              <option value="1.25">1.25x</option>
+              <option value="1.5">1.5x (Fast)</option>
+              <option value="1.75">1.75x</option>
+              <option value="2">2.0x (Very Fast)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="settingAutoNext">Auto Next Page</label>
+            <select id="settingAutoNext" class="select">
+              <option value="true">On (Continuous)</option>
+              <option value="false">Off (Stop per page)</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="settingOcrLang">Scanned / Photo PDF OCR Language</label>
+          <select id="settingOcrLang" class="select">
+            <option value="eng+hin">Hindi + English (Recommended)</option>
+            <option value="hin">Hindi Only (हिन्दी)</option>
+            <option value="eng">English Only</option>
+            <option value="eng+mar">Marathi + English</option>
+            <option value="eng+ben">Bengali + English</option>
+            <option value="eng+guj">Gujarati + English</option>
+            <option value="eng+tam">Tamil + English</option>
+            <option value="eng+tel">Telugu + English</option>
+            <option value="eng+kan">Kannada + English</option>
+            <option value="eng+mal">Malayalam + English</option>
+            <option value="eng+urd">Urdu + English</option>
+          </select>
+          <div class="hint">
+            Photo-based / scanned PDF pages automatically scan using free browser OCR (Tesseract.js) and stay cached offline on your device!
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="settingSmartFilter">Smart Skip (Only Real Book Text)</label>
+          <select id="settingSmartFilter" class="select">
+            <option value="true">On — Skip page numbers, website URLs, watermarks &amp; images</option>
+            <option value="false">Off — Read everything literally</option>
+          </select>
+          <div class="hint">
+            Automatically skips junk headers/footers like <code>2 www.hindustanbooks.com</code>, standalone page numbers, dividers, and image-only pages!
+          </div>
+        </div>
+      </div>
+
+      <!-- Free Natural Voice Backend -->
+      <div class="settings-card">
+        <h3>🔊 Free Natural Voice Backend (Render.com)</h3>
+        <p class="settings-desc">
+          Paste your free <strong>Render.com</strong> backend URL (from <code>backend/</code> folder).
+          Uses Microsoft Edge Neural Voices for ₹0 with no credit card.
+        </p>
+
+        <div class="field">
+          <label for="settingBackendUrl">Backend API URL</label>
+          <input type="url" id="settingBackendUrl" class="input" placeholder="https://sunopdf-tts-backend.onrender.com" />
+          <div class="hint" id="backendStatusText">
+            <span class="status-dot" id="backendStatusDot"></span>Not tested yet
+          </div>
+        </div>
+
+        <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+          <button class="btn primary sm" id="saveSettingsBtn">Save Settings</button>
+          <button class="btn sm" id="testBackendBtn">Test Voice Server</button>
+        </div>
+      </div>
+
+      <!-- Optional Cloud Storage -->
+      <div class="settings-card">
+        <h3>☁️ Cloud PDF Storage (Optional — Supabase Free)</h3>
+        <p class="settings-desc">
+          Leave blank to store PDFs 100% on your device (IndexedDB). Add a free <strong>Supabase</strong> project
+          to get <strong>1 GB free cloud storage</strong> (no credit card required) synced across Android &amp; iPhone.
+        </p>
+
+        <div class="field">
+          <label for="settingSupabaseUrl">Supabase Project URL</label>
+          <input type="url" id="settingSupabaseUrl" class="input" placeholder="https://xxxxx.supabase.co" />
+        </div>
+        <div class="field">
+          <label for="settingSupabaseKey">Supabase Anon Public Key</label>
+          <input type="password" id="settingSupabaseKey" class="input" placeholder="eyJhbGciOi..." />
+        </div>
+        <div class="field">
+          <label for="settingSupabaseBucket">Storage Bucket Name</label>
+          <input type="text" id="settingSupabaseBucket" class="input" placeholder="pdfs" />
+        </div>
+        <button class="btn primary sm" id="saveCloudBtn">Save Cloud Config</button>
+      </div>
+
+      <!-- Free Hosting & App Install -->
+      <div class="settings-card">
+        <h3>📲 Install SunoPDF App (Android &amp; iPhone)</h3>
+        <p class="settings-desc">
+          Install as a full-screen standalone mobile app on your home screen with offline PDF storage and lock-screen audio controls.
+        </p>
+        <button class="btn primary sm" id="settingsInstallBtn" style="margin-bottom:12px;">📲 Install App on This Device</button>
+        <div class="hosting-box">
+          1. <strong>Frontend (Mobile App PWA):</strong> GitHub Pages / Cloudflare Pages (Free forever, HTTPS).<br />
+          2. <strong>Natural Voice Backend:</strong> Render.com Free Web Service (No card, auto-warms on open).<br />
+          3. <strong>Cloud PDF Storage:</strong> Supabase Storage Free Tier (1 GB free, no card; device storage is always free offline).<br />
+          4. <strong>iPhone Safari:</strong> Share button (↑) → <em>Add to Home Screen</em>.
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Sticky Audio Player Bar -->
+  <div class="player-bar" id="playerBar">
+    <div class="player-inner">
+      <div class="player-status-row">
+        <div class="player-status" id="playerStatus">Ready to read aloud</div>
+        <div class="engine-toggle" role="group" aria-label="Voice Engine">
+          <button type="button" id="toggleNaturalBtn" class="active">Natural</button>
+          <button type="button" id="toggleDeviceBtn">Device</button>
+        </div>
+      </div>
+      <div class="player-controls">
+        <button class="ctrl-pill" id="speedCycleBtn" title="Change Speed">1.0x</button>
+        <div class="player-center">
+          <button class="icon-btn" id="prevSentenceBtn" title="Previous Sentence">⏮</button>
+          <button class="play-btn" id="playPauseBtn" title="Play / Pause">▶</button>
+          <button class="icon-btn" id="nextSentenceBtn" title="Next Sentence">⏭</button>
+        </div>
+        <button class="ctrl-pill" id="sleepTimerBtn" title="Sleep Timer">⏱ Off</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Bottom Navigation -->
+  <nav class="bottom-nav">
+    <button class="nav-item active" data-view="library">
+      <span class="nav-icon">📚</span>
+      <span>Library</span>
+    </button>
+    <button class="nav-item" data-view="reader">
+      <span class="nav-icon">🎧</span>
+      <span>Reader</span>
+    </button>
+    <button class="nav-item" data-view="settings">
+      <span class="nav-icon">⚙️</span>
+      <span>Settings</span>
+    </button>
+  </nav>
+
+  <!-- Upload Modal -->
+  <div class="modal-backdrop" id="uploadModal">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <h3>Add PDF to SunoPDF</h3>
+        <button class="icon-btn" data-close="uploadModal">✕</button>
+      </div>
+      <form id="uploadForm">
+        <div class="field">
+          <label for="pdfFileInput">Choose PDF File</label>
+          <input type="file" id="pdfFileInput" class="input" accept="application/pdf,.pdf" required />
+        </div>
+        <div class="field-row">
+          <div class="field">
+            <label for="pdfTitleInput">Title (Optional)</label>
+            <input type="text" id="pdfTitleInput" class="input" placeholder="e.g. Physics Notes Ch 1" />
+          </div>
+          <div class="field">
+            <label for="pdfFolderInput">Folder / Subject</label>
+            <input type="text" id="pdfFolderInput" class="input" value="General" placeholder="e.g. Hindi Books" />
+          </div>
+        </div>
+        <div class="field">
+          <label>Where should we store this PDF?</label>
+          <div class="dest-grid" id="destGrid">
+            <div class="dest-option selected" data-dest="device">
+              <span class="dest-emoji">📱</span>
+              Device<br /><small style="font-weight:400;">Offline</small>
+            </div>
+            <div class="dest-option" data-dest="cloud">
+              <span class="dest-emoji">☁️</span>
+              Cloud<br /><small style="font-weight:400;">Sync</small>
+            </div>
+            <div class="dest-option" data-dest="both">
+              <span class="dest-emoji">🔄</span>
+              Both<br /><small style="font-weight:400;">Safe Backup</small>
+            </div>
+          </div>
+          <div class="hint" id="destHint">Stored safely on this phone/browser via IndexedDB (works offline).</div>
+        </div>
+        <button type="submit" class="btn primary" style="width:100%; padding:12px;" id="uploadSubmitBtn">
+          Save &amp; Add PDF
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Bookmarks Modal -->
+  <div class="modal-backdrop" id="bookmarksModal">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <h3>Bookmarks</h3>
+        <button class="icon-btn" data-close="bookmarksModal">✕</button>
+      </div>
+      <div id="bookmarksContainer" class="bm-list"></div>
+    </div>
+  </div>
+
+  <!-- Search Inside PDF Modal -->
+  <div class="modal-backdrop" id="searchModal">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <h3>Search Inside PDF</h3>
+        <button class="icon-btn" data-close="searchModal">✕</button>
+      </div>
+      <form id="pdfSearchForm" class="toolbar">
+        <input type="search" id="pdfSearchInput" class="input" placeholder="Search word or sentence..." required />
+        <button type="submit" class="btn primary">Find</button>
+      </form>
+      <div id="pdfSearchResults" class="bm-list"></div>
+    </div>
+  </div>
+
+  <!-- Sleep Timer Modal -->
+  <div class="modal-backdrop" id="sleepModal">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <h3>Sleep Timer</h3>
+        <button class="icon-btn" data-close="sleepModal">✕</button>
+      </div>
+      <div class="bm-list">
+        <button class="btn" data-sleep="off">Off</button>
+        <button class="btn" data-sleep="page">Stop at end of current page</button>
+        <button class="btn" data-sleep="10">10 Minutes</button>
+        <button class="btn" data-sleep="15">15 Minutes</button>
+        <button class="btn" data-sleep="30">30 Minutes</button>
+        <button class="btn" data-sleep="45">45 Minutes</button>
+        <button class="btn" data-sleep="60">60 Minutes</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- iOS / Manual Install Guide Modal -->
+  <div class="modal-backdrop" id="installModal">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <h3>Install SunoPDF App</h3>
+        <button class="icon-btn" data-close="installModal">✕</button>
+      </div>
+      <div class="hosting-box" id="installModalBody">
+        <strong>Android (Chrome):</strong> Menu (<code>⋮</code>) → <strong>Install app</strong> / <strong>Add to Home screen</strong>.<br /><br />
+        <strong>iPhone / iPad (Safari):</strong> Bottom <strong>Share (↑)</strong> icon → <strong>Add to Home Screen</strong> → <strong>Add</strong>.<br /><br />
+        <strong>Mac / Windows (Chrome/Edge):</strong> Address bar ke right side par <strong>Install</strong> icon click karein.
+      </div>
+    </div>
+  </div>
+
+  <div class="toast-container" id="toastContainer"></div>
+
+  <!-- PDF.js & Tesseract.js OCR (Free CDN builds for Android & iOS Safari) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+  <script src="./config.js?v=2.0"></script>
+  <script src="./storage.js?v=2.0"></script>
+  <script src="./pdf-engine.js?v=2.0"></script>
+  <script src="./tts.js?v=2.0"></script>
+  <script src="./app.js?v=2.0"></script>
+</body>
+</html>
