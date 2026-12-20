@@ -738,7 +738,46 @@
   }
 
   function cleanGloss(text) {
-    return String(text || '').replace(/[,;।.\s]+$/, '').trim();
+    return String(text || '')
+      .replace(/^[.,;:!?'"“”‘’\-—–\s]+|[,;।.:\-—–\s]+$/g, '')
+      .trim();
+  }
+
+  function isValidWordGloss(gloss, tl, inputLower) {
+    if (!gloss) return false;
+    if (gloss.toLowerCase() === inputLower) return false;
+    if (gloss.length > 34) return false;
+    if (gloss.split(/\s+/).length > 4) return false;
+    if (tl === 'hi' && !/[\u0900-\u097F]/.test(gloss)) return false;
+    if (tl === 'en' && (!/[a-zA-Z]/.test(gloss) || /[\u0900-\u097F]/.test(gloss))) return false;
+    return true;
+  }
+
+  function getEnglishStemCandidates(rawWord) {
+    const base = String(rawWord || '').toLowerCase().trim();
+    const cands = [base];
+    const add = (s) => { if (s && s.length >= 2 && !cands.includes(s)) cands.push(s); };
+    if (base.length > 4 && base.endsWith('ies')) add(base.slice(0, -3) + 'y');
+    if (base.length > 3 && base.endsWith('es')) add(base.slice(0, -2));
+    if (base.length > 3 && base.endsWith('s')) add(base.slice(0, -1));
+    if (base.length > 4 && base.endsWith('ied')) add(base.slice(0, -3) + 'y');
+    if (base.length > 3 && base.endsWith('ed')) {
+      add(base.slice(0, -2));
+      add(base.slice(0, -1));
+      const stem = base.slice(0, -2);
+      if (stem.length >= 3 && stem[stem.length - 1] === stem[stem.length - 2]) {
+        add(stem.slice(0, -1));
+      }
+    }
+    if (base.length > 4 && base.endsWith('ing')) {
+      const stem = base.slice(0, -3);
+      add(stem);
+      add(stem + 'e');
+      if (stem.length >= 3 && stem[stem.length - 1] === stem[stem.length - 2]) {
+        add(stem.slice(0, -1));
+      }
+    }
+    return cands;
   }
 
   async function fetchDefinitionClientFallback(word) {
@@ -755,14 +794,78 @@
     };
 
     const translatePair = async (q, sl, tl) => {
+      const qLower = q.toLowerCase();
+      // 1. Google dict-chrome-ex endpoint (CORS enabled, returns exact part-of-speech dictionary glosses!)
+      try {
+        const url =
+          `https://clients5.google.com/translate_a/single?client=dict-chrome-ex&sl=${sl}&tl=${tl}&dt=t&dt=bd&q=${encodeURIComponent(q)}`;
+        const res = await fetch(url);
+        if (res.ok) {
+          const data = await res.json();
+          if (Array.isArray(data)) {
+            const primRaw = Array.isArray(data[0])
+              ? data[0].map((p) => (p && p[0]) || '').join('')
+              : '';
+            const primary = cleanGloss(primRaw);
+            const glosses = [];
+            const seen = new Set();
+            const pushGloss = (term) => {
+              const g = cleanGloss(term);
+              const k = g.toLowerCase();
+              if (!isValidWordGloss(g, tl, qLower) || seen.has(k)) return;
+              seen.add(k);
+              glosses.push(g);
+            };
+            if (primary) pushGloss(primary);
+
+            if (Array.isArray(data[1])) {
+              // Prefer real part-of-speech tagged dictionary groups (skips Romanized transliterations like "barsaat")
+              const tagged = data[1].filter((g) => Array.isArray(g) && g[0] && Array.isArray(g[1]));
+              const untagged = data[1].filter((g) => Array.isArray(g) && !g[0] && Array.isArray(g[1]));
+              for (const group of tagged.slice(0, 2)) {
+                for (const term of group[1].slice(0, 4)) pushGloss(term);
+              }
+              if (glosses.length < 3 && (tl === 'hi' || !tagged.length)) {
+                for (const group of untagged.slice(0, 1)) {
+                  for (const term of group[1].slice(0, 3)) {
+                    // For hi->en skip untagged terms if we already have a good primary English meaning
+                    if (tl === 'en' && glosses.length >= 1) break;
+                    pushGloss(term);
+                  }
+                }
+              }
+            }
+            if (glosses.length) return glosses.slice(0, 4).join(', ');
+          }
+        }
+      } catch (e) {}
+
+      // 2. Fallback: MyMemory (strictly score exact single-word matches, never sentence translations)
       try {
         const res = await fetch(
           `https://api.mymemory.translated.net/get?q=${encodeURIComponent(q)}&langpair=${sl}|${tl}`
         );
         if (res.ok) {
           const j = await res.json();
-          const t = cleanGloss((j && j.responseData && j.responseData.translatedText) || '');
-          if (t && t.toLowerCase() !== q.toLowerCase()) return t;
+          const candidates = [];
+          const seen = new Set();
+          const pushCand = (txt) => {
+            const g = cleanGloss(txt);
+            const k = g.toLowerCase();
+            if (!isValidWordGloss(g, tl, qLower) || seen.has(k)) return;
+            seen.add(k);
+            candidates.push(g);
+          };
+          const matches = Array.isArray(j && j.matches) ? j.matches : [];
+          // First pass: exact segment match only
+          for (const m of matches) {
+            if (cleanGloss(m && m.segment).toLowerCase() === qLower) {
+              pushCand(m && m.translation);
+            }
+          }
+          // Second pass: responseData.translatedText if it's a valid short word gloss
+          pushCand(j && j.responseData && j.responseData.translatedText);
+          if (candidates.length) return candidates.slice(0, 3).join(', ');
         }
       } catch (e) {}
       return '';
@@ -770,26 +873,52 @@
 
     const fetchEnDef = async (w) => {
       if (!w || w.includes(' ')) return null;
-      const base = w.toLowerCase();
-      const cands = [base];
-      if (base.length > 4 && base.endsWith('ies')) cands.push(base.slice(0, -3) + 'y');
-      else if (base.length > 3 && base.endsWith('es')) cands.push(base.slice(0, -2));
-      else if (base.length > 3 && base.endsWith('s')) cands.push(base.slice(0, -1));
+      const cands = getEnglishStemCandidates(w);
       for (const c of cands) {
         try {
           const r = await fetch(`https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(c)}`);
           if (!r.ok) continue;
           const data = await r.json();
           if (Array.isArray(data) && data[0]) {
-            const m = (data[0].meanings || [])[0];
-            const d = m && m.definitions && m.definitions[0];
-            if (d) {
+            const entry = data[0];
+            let phonetic = entry.phonetic || '';
+            if (!phonetic && Array.isArray(entry.phonetics)) {
+              const pObj = entry.phonetics.find((p) => p && p.text);
+              if (pObj) phonetic = pObj.text;
+            }
+            const meanings = Array.isArray(entry.meanings) ? entry.meanings : [];
+            let pos = '';
+            let definition = '';
+            let example = '';
+            const synonyms = [];
+            for (const m of meanings) {
+              if (!m) continue;
+              const defs = Array.isArray(m.definitions) ? m.definitions : [];
+              if (!definition && defs[0] && defs[0].definition) {
+                pos = m.partOfSpeech || '';
+                definition = defs[0].definition;
+              }
+              // Scan ALL definitions across ALL meanings to find a real English example sentence!
+              if (!example) {
+                for (const d of defs) {
+                  const ex = (d && d.example || '').trim();
+                  if (ex && ex.length >= 12 && ex.length <= 160) {
+                    example = ex;
+                    break;
+                  }
+                }
+              }
+              for (const s of (m.synonyms || []).slice(0, 4)) {
+                if (s && !synonyms.includes(s)) synonyms.push(s);
+              }
+            }
+            if (definition) {
               return {
-                phonetic: data[0].phonetic || '',
-                part_of_speech: m.partOfSpeech || '',
-                english_meaning: d.definition || '',
-                example: d.example || '',
-                synonyms: (m.synonyms || []).slice(0, 4)
+                phonetic,
+                part_of_speech: pos,
+                english_meaning: definition,
+                example,
+                synonyms: synonyms.slice(0, 4)
               };
             }
           }
@@ -905,7 +1034,8 @@
     $('dictPosBadge').style.display = 'none';
     $('dictHindiMeaning').textContent = '—';
     $('dictEnglishMeaning').textContent = '—';
-    $('dictExample').style.display = 'none';
+    $('dictExampleWrap').style.display = 'none';
+    $('dictExample').textContent = '';
     $('dictSynonyms').innerHTML = '';
     $('dictReadFromHereBtn').style.display = dictCurrentLocation ? 'inline-flex' : 'none';
     $('dictLoading').style.display = 'block';
@@ -928,7 +1058,7 @@
 
       if (data.example) {
         $('dictExample').textContent = `"${data.example}"`;
-        $('dictExample').style.display = 'block';
+        $('dictExampleWrap').style.display = 'block';
       }
       const synWrap = $('dictSynonyms');
       synWrap.innerHTML = '';

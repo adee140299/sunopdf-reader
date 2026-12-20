@@ -376,45 +376,120 @@ def _clean_lookup_word(raw: str) -> str:
 
 
 def _clean_gloss(text: str) -> str:
-    return re.sub(r"[,;।.\s]+$", "", (text or "").strip()).strip()
+    return re.sub(r"^[.,;:'\"“”‘’\-—–\s]+|[,;।.:\-—–\s]+$", "", (text or "").strip()).strip()
+
+
+def _is_valid_word_gloss(gloss: str, tl: str, input_lower: str) -> bool:
+    if not gloss or gloss.lower() == input_lower:
+        return False
+    if len(gloss) > 34 or len(gloss.split()) > 4:
+        return False
+    if tl == "hi" and not DEVANAGARI_RE.search(gloss):
+        return False
+    if tl == "en" and (not re.search(r"[a-zA-Z]", gloss) or DEVANAGARI_RE.search(gloss)):
+        return False
+    return True
+
+
+def _english_stem_candidates(word: str) -> list[str]:
+    base = (word or "").lower().strip()
+    cands = [base]
+
+    def add(s: str):
+        if s and len(s) >= 2 and s not in cands:
+            cands.append(s)
+
+    if len(base) > 4 and base.endswith("ies"):
+        add(base[:-3] + "y")
+    if len(base) > 3 and base.endswith("es"):
+        add(base[:-2])
+    if len(base) > 3 and base.endswith("s"):
+        add(base[:-1])
+    if len(base) > 4 and base.endswith("ied"):
+        add(base[:-3] + "y")
+    if len(base) > 3 and base.endswith("ed"):
+        stem = base[:-2]
+        add(stem)
+        add(base[:-1])
+        if len(stem) >= 3 and stem[-1] == stem[-2]:
+            add(stem[:-1])
+    if len(base) > 4 and base.endswith("ing"):
+        stem = base[:-3]
+        add(stem)
+        add(stem + "e")
+        if len(stem) >= 3 and stem[-1] == stem[-2]:
+            add(stem[:-1])
+    return cands
 
 
 async def _fetch_translate(session: aiohttp.ClientSession, text: str, sl: str, tl: str) -> str:
-    """Translate using free public endpoints with fallback (no API key required)."""
-    # 1. Google public gtx translate endpoint (very fast & accurate when not rate-limited)
+    """Return exact single-word dictionary meanings (never sentence translations)."""
+    q_lower = text.lower().strip()
+    # 1. Google dict-chrome-ex endpoint (returns exact POS-tagged dictionary glosses)
     try:
         url = (
-            f"https://translate.googleapis.com/translate_a/single"
-            f"?client=gtx&sl={sl}&tl={tl}&dt=t&dt=bd&q={quote(text)}"
+            f"https://clients5.google.com/translate_a/single"
+            f"?client=dict-chrome-ex&sl={sl}&tl={tl}&dt=t&dt=bd&q={quote(text)}"
         )
         async with session.get(url, timeout=aiohttp.ClientTimeout(total=4)) as resp:
             if resp.status == 200:
                 data = await resp.json(content_type=None)
-                if isinstance(data, list) and data and isinstance(data[0], list):
-                    primary = "".join(part[0] for part in data[0] if part and part[0]).strip()
-                    extras = []
-                    # Grab up to 3 concise dictionary glosses if available
-                    if len(data) > 1 and isinstance(data[1], list):
-                        for group in data[1][:2]:
-                            if isinstance(group, list) and len(group) > 1 and isinstance(group[1], list):
-                                for term in group[1][:3]:
-                                    if isinstance(term, str) and term.strip() and term.strip() not in extras and term.strip().lower() != primary.lower():
-                                        extras.append(_clean_gloss(term))
+                if isinstance(data, list) and data:
+                    primary_raw = "".join(part[0] for part in (data[0] or []) if part and part[0])
+                    primary = _clean_gloss(primary_raw)
+                    glosses: list[str] = []
+                    seen: set[str] = set()
+
+                    def push(term: str):
+                        g = _clean_gloss(term)
+                        k = g.lower()
+                        if _is_valid_word_gloss(g, tl, q_lower) and k not in seen:
+                            seen.add(k)
+                            glosses.append(g)
+
                     if primary:
-                        out = ", ".join([_clean_gloss(primary)] + [e for e in extras[:2] if e]) if extras else primary
-                        return _clean_gloss(out)
+                        push(primary)
+                    if len(data) > 1 and isinstance(data[1], list):
+                        tagged = [g for g in data[1] if isinstance(g, list) and len(g) > 1 and g[0] and isinstance(g[1], list)]
+                        untagged = [g for g in data[1] if isinstance(g, list) and len(g) > 1 and not g[0] and isinstance(g[1], list)]
+                        for group in tagged[:2]:
+                            for term in group[1][:4]:
+                                if isinstance(term, str):
+                                    push(term)
+                        if len(glosses) < 3 and (tl == "hi" or not tagged):
+                            for group in untagged[:1]:
+                                for term in group[1][:3]:
+                                    if tl == "en" and glosses:
+                                        break
+                                    if isinstance(term, str):
+                                        push(term)
+                    if glosses:
+                        return ", ".join(glosses[:4])
     except Exception:
         pass
 
-    # 2. Fallback: MyMemory free API
+    # 2. Fallback: MyMemory (exact single-word matches first, reject sentences & wrong script)
     try:
         url = f"https://api.mymemory.translated.net/get?q={quote(text)}&langpair={sl}|{tl}"
         async with session.get(url, timeout=aiohttp.ClientTimeout(total=6)) as resp:
             if resp.status == 200:
                 data = await resp.json(content_type=None)
-                translated = _clean_gloss(((data or {}).get("responseData") or {}).get("translatedText") or "")
-                if translated and translated.lower() != text.lower():
-                    return translated
+                cands: list[str] = []
+                seen_m: set[str] = set()
+
+                def push_m(val: str):
+                    g = _clean_gloss(val)
+                    k = g.lower()
+                    if _is_valid_word_gloss(g, tl, q_lower) and k not in seen_m:
+                        seen_m.add(k)
+                        cands.append(g)
+
+                for m in (data or {}).get("matches") or []:
+                    if isinstance(m, dict) and _clean_gloss(m.get("segment") or "").lower() == q_lower:
+                        push_m(m.get("translation") or "")
+                push_m(((data or {}).get("responseData") or {}).get("translatedText") or "")
+                if cands:
+                    return ", ".join(cands[:3])
     except Exception:
         pass
     return ""
@@ -425,14 +500,7 @@ async def _fetch_english_definition(session: aiohttp.ClientSession, word: str) -
     lookup = word.lower().strip()
     if not lookup or " " in lookup:
         return {}
-    candidates = [lookup]
-    # Try simple singular fallback for plural words like "habits" -> "habit"
-    if len(lookup) > 4 and lookup.endswith("ies"):
-        candidates.append(lookup[:-3] + "y")
-    elif len(lookup) > 3 and lookup.endswith("es"):
-        candidates.append(lookup[:-2])
-    elif len(lookup) > 3 and lookup.endswith("s"):
-        candidates.append(lookup[:-1])
+    candidates = _english_stem_candidates(lookup)
 
     for cand in candidates:
         try:
@@ -462,7 +530,13 @@ async def _fetch_english_definition(session: aiohttp.ClientSession, word: str) -
                     if defs and not definition:
                         pos = m.get("partOfSpeech") or ""
                         definition = defs[0].get("definition") or ""
-                        example = defs[0].get("example") or ""
+                    # Scan ALL definitions across ALL meanings for a real English example sentence
+                    if not example:
+                        for d in defs:
+                            ex = (d.get("example") or "").strip() if isinstance(d, dict) else ""
+                            if 12 <= len(ex) <= 160:
+                                example = ex
+                                break
                     for s in (m.get("synonyms") or [])[:4]:
                         if s not in synonyms:
                             synonyms.append(s)
