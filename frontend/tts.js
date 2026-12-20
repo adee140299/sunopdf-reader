@@ -71,8 +71,9 @@
     return ans || words[0];
   }
 
-  const FIRST_CHUNK_CHARS = 185;   // ~1-2 lines -> plays in ~1.5s instead of 20-40s!
-  const NEXT_CHUNK_CHARS = 420;    // smooth background-prefetched continuous blocks
+  const FIRST_CHUNK_CHARS = 190;   // ~1-2 lines -> instant ~1.5s start when tapping Play!
+  const NEXT_CHUNK_CHARS = 2600;   // ~3-4 min continuous MP3 -> keeps Android & iPhone lock-screen playing unbroken!
+  const PREFETCH_NEXT_PAGE_CHARS = 2600; // Full next-page continuous MP3 ready BEFORE page ends!
 
   function buildPageCacheKey(sentences, settings) {
     const joined = (sentences || []).join('||');
@@ -80,9 +81,17 @@
   }
 
   function storePageAudioCache(key, entry) {
+    // Pre-create objectUrl right away so onended swaps SYNCHRONOUSLY (crucial for screen-off playback!)
+    if (entry && entry.blob && !entry.objectUrl) {
+      entry.objectUrl = URL.createObjectURL(entry.blob);
+    }
     pageAudioCache.set(key, entry);
-    if (pageAudioCache.size > 16) {
+    if (pageAudioCache.size > 10) {
       const oldest = pageAudioCache.keys().next().value;
+      const oldEntry = pageAudioCache.get(oldest);
+      if (oldEntry && oldEntry.objectUrl && oldEntry.objectUrl !== activeObjectUrl) {
+        try { URL.revokeObjectURL(oldEntry.objectUrl); } catch (e) {}
+      }
       pageAudioCache.delete(oldest);
     }
   }
@@ -130,15 +139,15 @@
   }
 
   /**
-   * Silently prefetch ONLY the first fast chunk of the next page while current page plays!
-   * When page N finishes, page N+1 starts in <10ms with zero silence!
+   * Silently prefetch next page as a LARGE continuous MP3 (pre-created objectUrl)
+   * so when Page N ends with the phone screen LOCKED, Page N+1 starts synchronously!
    */
   function prefetchPageAudio(sentences) {
     const settings = window.SunoConfig.getSettings();
     if ((settings.voiceEngine || 'natural') !== 'natural') return;
     if (!Array.isArray(sentences) || !sentences.length) return;
-    const firstChunk = takeChunkFrom(sentences, 0, 0, FIRST_CHUNK_CHARS);
-    prefetchChunk(firstChunk, settings);
+    const nextChunk = takeChunkFrom(sentences, 0, 0, PREFETCH_NEXT_PAGE_CHARS);
+    prefetchChunk(nextChunk, settings);
   }
 
   /**
@@ -176,9 +185,29 @@
     prefetchCache.clear();
   }
 
+  function updateMediaSessionPositionState() {
+    if (!('mediaSession' in navigator) || typeof navigator.mediaSession.setPositionState !== 'function') return;
+    try {
+      if (currentEngineActive === 'natural' && Number.isFinite(audioEl.duration) && audioEl.duration > 0) {
+        navigator.mediaSession.setPositionState({
+          duration: audioEl.duration,
+          playbackRate: audioEl.playbackRate || 1.0,
+          position: Math.min(audioEl.currentTime || 0, audioEl.duration)
+        });
+      }
+    } catch (e) {}
+  }
+
   function revokeActiveUrl() {
+    // Only revoke URLs that aren't owned by pageAudioCache (cache handles its own cleanup)
     if (activeObjectUrl) {
-      try { URL.revokeObjectURL(activeObjectUrl); } catch (e) {}
+      let stillCached = false;
+      pageAudioCache.forEach((entry) => {
+        if (entry && entry.objectUrl === activeObjectUrl) stillCached = true;
+      });
+      if (!stillCached) {
+        try { URL.revokeObjectURL(activeObjectUrl); } catch (e) {}
+      }
       activeObjectUrl = null;
     }
   }
@@ -391,7 +420,150 @@
     return tokens.slice(wordIdx).join(' ');
   }
 
-  /* ---- Engine 1: Fast-Start Rolling Natural Voice (Edge Neural MP3 + Zero-Wait Prefetch) ---- */
+  /**
+   * Bind audioEl to a prepared chunk & start playing SYNCHRONOUSLY when called from `onended`
+   * (critical so Android Chrome & iPhone Safari NEVER kill background audio on screen lock!).
+   */
+  function startPreparedChunk(chunk, timedRes, fallbackBlob, myToken, settings) {
+    const startIdx = chunk.startIdx;
+    const startWordIdx = chunk.startWordIdx;
+    let timings = null;
+    let wordTimings = null;
+    let srcUrl = null;
+
+    if (timedRes) {
+      if (!timedRes.objectUrl && timedRes.blob) {
+        timedRes.objectUrl = URL.createObjectURL(timedRes.blob);
+      }
+      srcUrl = timedRes.objectUrl;
+      timings = (timedRes.timings || []).map((t) => ({
+        index: startIdx + t.index,
+        start: t.start,
+        end: t.end
+      }));
+      wordTimings = (timedRes.words || []).map((w) => ({
+        seg: startIdx + w.seg,
+        w: w.seg === 0 ? startWordIdx + w.w : w.w,
+        start: w.start,
+        end: w.end
+      }));
+    } else if (fallbackBlob) {
+      revokeActiveUrl();
+      srcUrl = URL.createObjectURL(fallbackBlob);
+    }
+
+    if (!srcUrl) {
+      stop();
+      return;
+    }
+
+    activeObjectUrl = srcUrl;
+    audioEl.src = srcUrl;
+    audioEl.playbackRate = 1.0;
+    audioEl.ontimeupdate = null;
+    stopSyncLoop();
+
+    const AUDIO_LEAD_SEC = 0.06;
+    const tickHighlight = () => {
+      if (!isPlaying || audioEl.paused || myToken !== chunkSessionToken) {
+        syncRafId = null;
+        return;
+      }
+      const tNow = (audioEl.currentTime || 0) + AUDIO_LEAD_SEC;
+      const activeW = wordTimings && wordTimings.length
+        ? findActiveWordFast(tNow, wordTimings)
+        : null;
+
+      if (activeW) {
+        if (activeW.seg !== currentIndex) {
+          currentIndex = activeW.seg;
+          callbacks.onSentenceChange(currentIndex);
+        }
+        if (activeW.w !== currentWordIndex) {
+          currentWordIndex = activeW.w;
+          callbacks.onWordChange(currentIndex, currentWordIndex);
+        }
+      } else {
+        const nextIdx = timings && timings.length
+          ? findActiveSegmentByTime(tNow, timings, startIdx)
+          : estimateSentenceIndex(tNow, audioEl.duration, chunk.segs, 0) + startIdx;
+        if (nextIdx !== currentIndex) {
+          currentIndex = nextIdx;
+          currentWordIndex = 0;
+          callbacks.onSentenceChange(currentIndex);
+        }
+      }
+      syncRafId = requestAnimationFrame(tickHighlight);
+    };
+
+    // Precompute next chunk NOW so `onended` can swap SYNCHRONOUSLY with ZERO async wait!
+    const nextChunkObj = chunk.nextIdx < currentSentences.length
+      ? takeChunkFrom(currentSentences, chunk.nextIdx, 0, NEXT_CHUNK_CHARS)
+      : null;
+    const nextChunkKey = nextChunkObj ? buildPageCacheKey(nextChunkObj.segs, settings) : null;
+
+    audioEl.onloadedmetadata = () => updateMediaSessionPositionState();
+
+    audioEl.onended = () => {
+      stopSyncLoop();
+      if (!isPlaying || myToken !== chunkSessionToken) return;
+
+      if (nextChunkObj) {
+        const readyEntry = pageAudioCache.get(nextChunkKey);
+        if (readyEntry && readyEntry.objectUrl) {
+          // SYNCHRONOUS swap directly inside `onended` -> keeps screen-off MediaSession ALIVE!
+          startPreparedChunk(nextChunkObj, readyEntry, null, myToken, window.SunoConfig.getSettings());
+          return;
+        }
+        // Fallback if still downloading
+        playNaturalPageMode(nextChunkObj.startIdx, 0, window.SunoConfig.getSettings(), false);
+      } else {
+        handlePageComplete();
+      }
+    };
+
+    audioEl.onerror = () => {
+      stopSyncLoop();
+      if (!isPlaying || myToken !== chunkSessionToken) return;
+      callbacks.onError('Audio playback error. Try switching to Device Voice.');
+      stop();
+    };
+
+    const playPromise = audioEl.play();
+    activeTickFn = tickHighlight;
+    if (!document.hidden) {
+      syncRafId = requestAnimationFrame(tickHighlight);
+    }
+
+    callbacks.onStatus('Playing Natural Voice • Safe to lock screen 🔒');
+    updateMediaSessionMetadata();
+    emitState();
+
+    if (playPromise && typeof playPromise.then === 'function') {
+      playPromise
+        .then(() => {
+          updateMediaSessionPositionState();
+        })
+        .catch((err) => {
+          if (err && err.name === 'AbortError') return;
+          if (!isPlaying || myToken !== chunkSessionToken) return;
+          callbacks.onStatus('Tap Play again to continue background audio.');
+          isPaused = true;
+          emitState();
+        });
+    }
+
+    // Immediately prefetch the FULL next chunk (2600 chars = ~3+ min unbroken lock-screen MP3!)
+    if (nextChunkObj) {
+      prefetchChunk(nextChunkObj, settings);
+    }
+    // Prefetch Page N+1's full continuous MP3 as soon as we're on the last chunk of this page
+    if ((!nextChunkObj || nextChunkObj.nextIdx >= currentSentences.length) && typeof callbacks.onPlaybackReady === 'function') {
+      callbacks.onPlaybackReady();
+    }
+  }
+
+  /* ---- Engine 1: Fast-Start Rolling Natural Voice (Edge Neural MP3 + Lock-Screen Safe) ---- */
   async function playNaturalPageMode(startIdx, startWordIdx, settings, isFirstChunk = true) {
     if (currentAbortController) currentAbortController.abort();
     currentAbortController = new AbortController();
@@ -411,6 +583,13 @@
       return;
     }
 
+    const cacheKey = buildPageCacheKey(chunk.segs, settings);
+    // INSTANT SYNCHRONOUS HIT if prefetched (crucial when advancing to Page N+1 while locked!)
+    if (pageAudioCache.has(cacheKey)) {
+      startPreparedChunk(chunk, pageAudioCache.get(cacheKey), null, myToken, settings);
+      return;
+    }
+
     const serverIsWarm = Date.now() - lastBackendOkAt < 8 * 60 * 1000;
     callbacks.onStatus(serverIsWarm ? 'Starting voice...' : 'Connecting to voice server...');
     const wakeHintTimer = setTimeout(() => {
@@ -422,17 +601,10 @@
     }, serverIsWarm ? 4500 : 2800);
 
     try {
-      let blob;
-      let timings = null;
-      let wordTimings = null;
-
-      const cacheKey = buildPageCacheKey(chunk.segs, settings);
+      let fallbackBlob = null;
       let timedRes = null;
 
-      if (pageAudioCache.has(cacheKey)) {
-        // INSTANT HIT (<10ms!)
-        timedRes = pageAudioCache.get(cacheKey);
-      } else if (pageAudioInFlight.has(cacheKey)) {
+      if (pageAudioInFlight.has(cacheKey)) {
         timedRes = await pageAudioInFlight.get(cacheKey);
       }
 
@@ -443,113 +615,15 @@
           storePageAudioCache(cacheKey, timedRes);
         } catch (timedErr) {
           if (timedErr && timedErr.name === 'AbortError') throw timedErr;
-          blob = await fetchNaturalAudioBlob(chunk.segs.join(' '), settings, currentAbortController.signal);
+          fallbackBlob = await fetchNaturalAudioBlob(chunk.segs.join(' '), settings, currentAbortController.signal);
           lastBackendOkAt = Date.now();
         }
-      }
-
-      if (timedRes) {
-        blob = timedRes.blob;
-        timings = timedRes.timings.map((t) => ({
-          index: startIdx + t.index,
-          start: t.start,
-          end: t.end
-        }));
-        wordTimings = timedRes.words.map((w) => ({
-          seg: startIdx + w.seg,
-          w: w.seg === 0 ? startWordIdx + w.w : w.w,
-          start: w.start,
-          end: w.end
-        }));
       }
 
       clearTimeout(wakeHintTimer);
       if (!isPlaying || isPaused || myToken !== chunkSessionToken) return;
 
-      revokeActiveUrl();
-      activeObjectUrl = URL.createObjectURL(blob);
-      audioEl.src = activeObjectUrl;
-      audioEl.playbackRate = 1.0;
-
-      // Clear lazy throttled ontimeupdate (mobile fires it only every 250-500ms -> lag!)
-      audioEl.ontimeupdate = null;
-      stopSyncLoop();
-
-      // 60fps zero-lag highlight loop synced directly to audioEl.currentTime + 60ms audio-pipeline lead
-      const AUDIO_LEAD_SEC = 0.06;
-      const tickHighlight = () => {
-        if (!isPlaying || audioEl.paused || myToken !== chunkSessionToken) {
-          syncRafId = null;
-          return;
-        }
-        const tNow = (audioEl.currentTime || 0) + AUDIO_LEAD_SEC;
-        const activeW = wordTimings && wordTimings.length
-          ? findActiveWordFast(tNow, wordTimings)
-          : null;
-
-        if (activeW) {
-          if (activeW.seg !== currentIndex) {
-            currentIndex = activeW.seg;
-            callbacks.onSentenceChange(currentIndex);
-          }
-          if (activeW.w !== currentWordIndex) {
-            currentWordIndex = activeW.w;
-            callbacks.onWordChange(currentIndex, currentWordIndex);
-          }
-        } else {
-          const nextIdx = timings && timings.length
-            ? findActiveSegmentByTime(tNow, timings, startIdx)
-            : estimateSentenceIndex(tNow, audioEl.duration, chunk.segs, 0) + startIdx;
-          if (nextIdx !== currentIndex) {
-            currentIndex = nextIdx;
-            currentWordIndex = 0;
-            callbacks.onSentenceChange(currentIndex);
-          }
-        }
-        syncRafId = requestAnimationFrame(tickHighlight);
-      };
-
-      audioEl.onended = () => {
-        stopSyncLoop();
-        if (!isPlaying || myToken !== chunkSessionToken) return;
-        if (chunk.nextIdx < currentSentences.length) {
-          // Immediately play next already-prefetched chunk with 0ms silence!
-          playNaturalPageMode(chunk.nextIdx, 0, window.SunoConfig.getSettings(), false);
-        } else {
-          handlePageComplete();
-        }
-      };
-
-      audioEl.onerror = () => {
-        stopSyncLoop();
-        if (!isPlaying || myToken !== chunkSessionToken) return;
-        callbacks.onError('Audio playback error. Try switching to Device Voice.');
-        stop();
-      };
-
-      await audioEl.play();
-      activeTickFn = tickHighlight;
-      syncRafId = requestAnimationFrame(tickHighlight);
-      callbacks.onStatus('Playing Natural Voice • Safe to lock screen 🔒');
-      updateMediaSessionMetadata();
-      emitState();
-
-      // Immediately prefetch NEXT 2 chunks in background so playback never stalls!
-      if (chunk.nextIdx < currentSentences.length) {
-        const nextChunk = takeChunkFrom(currentSentences, chunk.nextIdx, 0, NEXT_CHUNK_CHARS);
-        prefetchChunk(nextChunk, settings);
-        if (nextChunk.nextIdx < currentSentences.length) {
-          const nextChunk2 = takeChunkFrom(currentSentences, nextChunk.nextIdx, 0, NEXT_CHUNK_CHARS);
-          setTimeout(() => {
-            if (isPlaying && myToken === chunkSessionToken) prefetchChunk(nextChunk2, settings);
-          }, 400);
-        }
-      }
-
-      // Near the end of this page, silently prefetch Page N+1's first chunk!
-      if (chunk.nextIdx >= currentSentences.length - 4 && typeof callbacks.onPlaybackReady === 'function') {
-        callbacks.onPlaybackReady();
-      }
+      startPreparedChunk(chunk, timedRes, fallbackBlob, myToken, settings);
     } catch (err) {
       clearTimeout(wakeHintTimer);
       if (err && err.name === 'AbortError') return;
@@ -679,7 +753,7 @@
       callbacks.onError(`Device voice error: ${ev.error}`);
     };
 
-    callbacks.onStatus('Playing Device Voice (Offline / Robotic)');
+    callbacks.onStatus('Device Voice (Stops on lock — use Natural for screen-off)');
     window.speechSynthesis.speak(utter);
     emitState();
   }
@@ -880,6 +954,18 @@
   // Ensure device voices load on Chrome/Android
   if ('speechSynthesis' in window) {
     window.speechSynthesis.getVoices();
+  }
+
+  // Resume 60fps word-highlight sync instantly when the phone screen turns back ON
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden && isPlaying && !isPaused && currentEngineActive === 'natural') {
+        if (activeTickFn && !syncRafId) {
+          syncRafId = requestAnimationFrame(activeTickFn);
+        }
+        updateMediaSessionPositionState();
+      }
+    });
   }
 
   window.SunoTTS = {

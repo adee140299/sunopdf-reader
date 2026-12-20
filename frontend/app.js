@@ -1132,6 +1132,35 @@
       onPageEnded: async () => {
         const settings = window.SunoConfig.getSettings();
         if (settings.autoNextPage && state.currentPage < state.numPages) {
+          // Fast synchronous path if next page is already in RAM (critical for screen-off playback!)
+          let fastNext = null;
+          for (let p = state.currentPage + 1; p <= state.numPages; p++) {
+            const cached = state.pagesData.get(p);
+            if (!cached) break;
+            if (cached.sentences && cached.sentences.length > 0) {
+              fastNext = p;
+              break;
+            }
+          }
+          if (fastNext) {
+            const pd = state.pagesData.get(fastNext);
+            syncActivePageState(fastNext, 0, 0);
+            // Trigger play SYNCHRONOUSLY inside audioEl.onended so mobile OS keeps background audio alive!
+            window.SunoTTS.play(pd.sentences, 0, {
+              title: state.activePdf.title,
+              pageNum: fastNext,
+              totalPages: state.numPages
+            }, 0);
+            if (!document.hidden) {
+              scrollToPage(fastNext, 'smooth');
+              highlightWord(fastNext, 0, 0);
+            }
+            if (!state.activePdf.isDemo && (settings.readerViewMode || 'pdf') === 'pdf') {
+              ensurePdfPageRendered(fastNext);
+            }
+            return;
+          }
+
           const nextReadable = await findNextReadablePage(state.currentPage);
           if (nextReadable) {
             if (nextReadable > state.currentPage + 1) {
