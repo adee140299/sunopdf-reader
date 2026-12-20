@@ -31,6 +31,7 @@
     mobileReaderViewMode: 'text',
     mobilePageTurnMode: 'horizontal',
     ocrLang: 'eng+hin', // Default Hindi + English OCR for scanned/photo-based PDFs
+    ocrMode: 'print', // 'print' | 'handwriting' (on-device best-effort multi-pass OCR)
     smartFilter: true, // Skip page numbers, website URLs, watermarks, headers/footers & blank/image pages
     autoHideControlsSec: 5 // Auto-hide player/nav controls after N seconds while playing (0 = Off)
   };

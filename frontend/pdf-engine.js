@@ -785,10 +785,11 @@
   /**
    * Extract text-based page data (fast). Marks `isLikelyScanned` if page is an image/photo.
    */
-  async function extractPage(pageNum, ocrLang) {
+  async function extractPage(pageNum, ocrLang, ocrMode = 'print') {
     if (!activeDoc) throw new Error('No PDF opened.');
     const safePage = Math.max(1, Math.min(activeDoc.numPages, pageNum));
-    const cacheKey = `${safePage}`;
+    const recognitionMode = ocrMode === 'handwriting' ? 'handwriting' : 'print';
+    const cacheKey = `${safePage}:${recognitionMode}`;
     if (pageDataCache.has(cacheKey)) {
       return pageDataCache.get(cacheKey);
     }
@@ -808,9 +809,14 @@
     // If page looks scanned, check persistent IndexedDB OCR cache right away
     if (isLikelyScanned && activePdfId && window.SunoStorage && window.SunoStorage.getOcrCache) {
       const lang = ocrLang || (window.SunoConfig && window.SunoConfig.getSettings().ocrLang) || 'eng+hin';
-      const cachedOcr = await window.SunoStorage.getOcrCache(activePdfId, safePage, lang);
-      if (cachedOcr && Array.isArray(cachedOcr.lines) && cachedOcr.lines.length) {
-        const cleanOcrLines = filterBookLines(cachedOcr.lines);
+      const cachedOcr = await window.SunoStorage.getOcrCache(activePdfId, safePage, lang, recognitionMode);
+      const cachedMathpix = await window.SunoStorage.getOcrCache(activePdfId, safePage, lang, 'mathpix');
+      const savedOcr = cachedMathpix || cachedOcr;
+      if (savedOcr && Array.isArray(savedOcr.lines) && savedOcr.lines.length) {
+        const cleanOcrLines = savedOcr.ocrMode === 'mathpix' || recognitionMode === 'handwriting'
+          ? savedOcr.lines
+          : filterBookLines(savedOcr.lines);
+        const ocrConfidence = Number.isFinite(savedOcr.confidence) ? savedOcr.confidence : null;
         const result = {
           pageNum: safePage,
           lines: cleanOcrLines,
@@ -819,7 +825,15 @@
           isLikelyScanned: true,
           isEmptyOrImageOnly: cleanOcrLines.length === 0,
           fromOcr: true,
-          ocrLang: lang
+          ocrLang: lang,
+          ocrMode: savedOcr.ocrMode || recognitionMode,
+          ocrSource: savedOcr.ocrSource || 'local',
+          ocrConfidence,
+          originalMathpixText: savedOcr.originalMathpixText || '',
+          reviewed: savedOcr.reviewed === true,
+          needsReview: savedOcr.needsReview === true ||
+            (savedOcr.reviewed !== true && recognitionMode === 'handwriting' &&
+              (ocrConfidence === null || ocrConfidence < 50))
         };
         pageDataCache.set(cacheKey, result);
         return result;
@@ -884,14 +898,56 @@
     return ocrWorker;
   }
 
+  async function renderPageForCloudOcr(pageNum) {
+    if (!activeDoc) throw new Error('No PDF opened.');
+    const safePage = Math.max(1, Math.min(activeDoc.numPages, pageNum));
+    const page = await activeDoc.getPage(safePage);
+    const baseViewport = page.getViewport({ scale: 1.0 });
+    const scale = Math.min(2.2, 2200 / Math.max(baseViewport.width, baseViewport.height, 1));
+    const viewport = page.getViewport({ scale });
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(viewport.width);
+    canvas.height = Math.round(viewport.height);
+    const context = canvas.getContext('2d', { willReadFrequently: true });
+    context.fillStyle = '#ffffff';
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    await page.render({ canvasContext: context, viewport }).promise;
+    enhanceCanvasForFastOcr(context, canvas.width, canvas.height);
+
+    let dataUrl = canvas.toDataURL('image/jpeg', 0.82);
+    while (dataUrl.length > 1_850_000 && canvas.width > 1000) {
+      const smaller = document.createElement('canvas');
+      smaller.width = Math.round(canvas.width * 0.8);
+      smaller.height = Math.round(canvas.height * 0.8);
+      const smallerContext = smaller.getContext('2d', { willReadFrequently: true });
+      smallerContext.drawImage(canvas, 0, 0, smaller.width, smaller.height);
+      canvas.width = smaller.width;
+      canvas.height = smaller.height;
+      canvas.getContext('2d', { willReadFrequently: true }).drawImage(
+        smaller,
+        0,
+        0,
+        smaller.width,
+        smaller.height
+      );
+      dataUrl = canvas.toDataURL('image/jpeg', 0.78);
+    }
+
+    if (dataUrl.length > 1_850_000) {
+      throw new Error('This page image is too large to send for cloud OCR.');
+    }
+    return dataUrl;
+  }
+
   /**
    * Run high-accuracy OCR on scanned / legacy-font Hindi & English PDF pages.
    * Preserves thin Devanagari matras using soft grayscale + higher optimal scale.
    */
-  async function runOcrOnPage(pageNum, lang, onProgress) {
+  async function runOcrOnPage(pageNum, lang, onProgress, ocrMode = 'print') {
     if (!activeDoc) throw new Error('No PDF opened.');
     const safePage = Math.max(1, Math.min(activeDoc.numPages, pageNum));
     const rawLang = lang || (window.SunoConfig && window.SunoConfig.getSettings().ocrLang) || 'eng+hin';
+    const recognitionMode = ocrMode === 'handwriting' ? 'handwriting' : 'print';
     // In Tesseract 5 LSTM, putting `hin` first prioritizes Devanagari matras & danda `।` accurately
     const tesseractLang = rawLang === 'eng+hin' ? 'hin+eng' : rawLang;
 
@@ -914,7 +970,44 @@
     enhanceCanvasForFastOcr(ctx, offCanvas.width, offCanvas.height);
 
     const worker = await getOcrWorker(tesseractLang, onProgress);
-    const { data } = await worker.recognize(offCanvas);
+    let data;
+    let ocrConfidence = null;
+    if (recognitionMode === 'handwriting') {
+      let bestScore = -1;
+      const pageSegmentationModes = ['6', '11', '3'];
+      for (let i = 0; i < pageSegmentationModes.length; i += 1) {
+        await worker.setParameters({
+          tessedit_pageseg_mode: pageSegmentationModes[i],
+          preserve_interword_spaces: '1'
+        });
+        onProgress && onProgress({
+          status: `Trying handwriting layout ${i + 1}/${pageSegmentationModes.length}...`,
+          progress: 0.55 + (i / pageSegmentationModes.length) * 0.4
+        });
+        const result = await worker.recognize(offCanvas);
+        const confidence = Number.isFinite(result.data.confidence) && result.data.confidence >= 0
+          ? result.data.confidence
+          : null;
+        const score = confidence === null
+          ? (String(result.data.text || '').trim() ? 0 : -1)
+          : confidence;
+        if (!data || score > bestScore) {
+          bestScore = score;
+          data = result.data;
+          ocrConfidence = confidence;
+        }
+      }
+    } else {
+      await worker.setParameters({
+        tessedit_pageseg_mode: '3',
+        preserve_interword_spaces: '1'
+      });
+      const result = await worker.recognize(offCanvas);
+      data = result.data;
+      ocrConfidence = Number.isFinite(data.confidence) && data.confidence >= 0
+        ? data.confidence
+        : null;
+    }
     activeOcrProgressCb = null;
 
     const w = offCanvas.width || 1;
@@ -925,7 +1018,8 @@
     (data.lines || []).forEach((line) => {
       const txt = normalizeHindiText(line.text || '');
       if (!txt || txt.length < 2) return;
-      if (typeof line.confidence === 'number' && line.confidence < 25 && txt.length < 4) return;
+      if (recognitionMode !== 'handwriting' &&
+          typeof line.confidence === 'number' && line.confidence < 25 && txt.length < 4) return;
       const b = line.bbox || { x0: 0, y0: 0, x1: w, y1: 0 };
       const xPct = Math.max(0, (b.x0 / w) * 100);
       const yPct = Math.max(0, (b.y0 / h) * 100);
@@ -978,7 +1072,9 @@
     }
 
     const orderedOcrLines = orderLinesByColumns(ocrLines);
-    const cleanedOcrLines = filterBookLines(orderedOcrLines);
+    const cleanedOcrLines = recognitionMode === 'handwriting'
+      ? orderedOcrLines
+      : filterBookLines(orderedOcrLines);
     const result = {
       pageNum: safePage,
       lines: cleanedOcrLines,
@@ -987,12 +1083,30 @@
       isLikelyScanned: true,
       isEmptyOrImageOnly: cleanedOcrLines.length === 0,
       fromOcr: true,
-      ocrLang: rawLang
+      ocrLang: rawLang,
+      ocrMode: recognitionMode,
+      ocrSource: 'local',
+      ocrConfidence,
+      reviewed: false,
+      needsReview: recognitionMode === 'handwriting' && (ocrConfidence === null || ocrConfidence < 50)
     };
 
-    pageDataCache.set(`${safePage}`, result);
+    pageDataCache.set(`${safePage}:${recognitionMode}`, result);
     if (activePdfId && orderedOcrLines.length && window.SunoStorage && window.SunoStorage.saveOcrCache) {
-      await window.SunoStorage.saveOcrCache(activePdfId, safePage, rawLang, { lines: orderedOcrLines });
+      await window.SunoStorage.saveOcrCache(
+        activePdfId,
+        safePage,
+        rawLang,
+        {
+          lines: orderedOcrLines,
+          confidence: ocrConfidence,
+          ocrMode: recognitionMode,
+          ocrSource: 'local',
+          reviewed: false,
+          needsReview: result.needsReview
+        },
+        recognitionMode
+      );
     }
 
     return result;
@@ -1154,6 +1268,7 @@
     closeDocument,
     getNumPages,
     renderPageToCanvas,
+    renderPageForCloudOcr,
     extractPage,
     runOcrOnPage,
     isMostlyScannedDocument,

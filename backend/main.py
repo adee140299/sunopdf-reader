@@ -11,13 +11,15 @@ import base64
 import hashlib
 import os
 import re
+import secrets
 from collections import OrderedDict
+from datetime import datetime, timezone
 from typing import AsyncGenerator, Optional
 from urllib.parse import quote
 
 import aiohttp
 import edge_tts
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, Header, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
@@ -205,6 +207,53 @@ class TTSTimedRequest(BaseModel):
     rate: float = Field(default=1.0, ge=0.5, le=2.5)
     pitch: str = Field(default="+0Hz")
     include_words: bool = Field(default=True)
+
+
+class MathpixOCRRequest(BaseModel):
+    image_data: str = Field(..., min_length=32, max_length=1_900_000)
+
+
+_ocr_usage_day = ""
+_ocr_requests_today = 0
+
+
+def _decode_ocr_image(image_data: str) -> tuple[str, bytes]:
+    match = re.fullmatch(
+        r"data:(image/jpeg|image/png|image/webp);base64,([A-Za-z0-9+/]+={0,2})",
+        image_data,
+    )
+    if not match:
+        raise HTTPException(status_code=400, detail="Provide a JPEG, PNG, or WebP page image.")
+
+    try:
+        image_bytes = base64.b64decode(match.group(2), validate=True)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="The page image is not valid base64.") from exc
+
+    if not image_bytes or len(image_bytes) > 1_400_000:
+        raise HTTPException(status_code=413, detail="Page image exceeds the OCR size limit.")
+    mime_type = match.group(1)
+    if mime_type == "image/jpeg":
+        valid_signature = image_bytes.startswith(b"\xff\xd8\xff")
+    elif mime_type == "image/png":
+        valid_signature = image_bytes.startswith(b"\x89PNG\r\n\x1a\n")
+    else:
+        valid_signature = image_bytes.startswith(b"RIFF") and image_bytes[8:12] == b"WEBP"
+    if not valid_signature:
+        raise HTTPException(status_code=400, detail="Page image content does not match its format.")
+    return match.group(1), image_bytes
+
+
+def _reserve_ocr_request(daily_limit: int) -> bool:
+    global _ocr_usage_day, _ocr_requests_today
+    today = datetime.now(timezone.utc).date().isoformat()
+    if today != _ocr_usage_day:
+        _ocr_usage_day = today
+        _ocr_requests_today = 0
+    if _ocr_requests_today >= daily_limit:
+        return False
+    _ocr_requests_today += 1
+    return True
 
 
 # Cached timed JSON payloads (separate LRU to keep memory bounded on free Render 512MB tier)
@@ -628,13 +677,95 @@ def root():
     return {
         "app": "SunoPDF TTS Backend",
         "status": "ok",
-        "endpoints": ["/health", "/voices", "/tts", "/tts/timed", "/tts/stream", "/define"],
+        "endpoints": [
+            "/health", "/voices", "/tts", "/tts/timed", "/tts/stream", "/define",
+            "/ocr/status", "/ocr/mathpix",
+        ],
     }
 
 
 @app.get("/health")
 def health():
     return {"status": "ok", "cache_items": len(_audio_cache)}
+
+
+@app.get("/ocr/status")
+def mathpix_ocr_status():
+    configured = all(
+        os.getenv(name, "").strip()
+        for name in ("MATHPIX_APP_ID", "MATHPIX_APP_KEY", "OCR_ACCESS_TOKEN")
+    )
+    return JSONResponse(
+        content={"enabled": configured, "provider": "Mathpix" if configured else None},
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@app.post("/ocr/mathpix")
+async def mathpix_ocr(
+    req: MathpixOCRRequest,
+    authorization: Optional[str] = Header(default=None),
+):
+    """Send only a user-approved page image to Mathpix; never accept a complete PDF."""
+    app_id = os.getenv("MATHPIX_APP_ID", "").strip()
+    app_key = os.getenv("MATHPIX_APP_KEY", "").strip()
+    access_token = os.getenv("OCR_ACCESS_TOKEN", "").strip()
+    if not app_id or not app_key or not access_token:
+        raise HTTPException(
+            status_code=503,
+            detail="Cloud OCR is not configured on this server.",
+        )
+
+    expected_authorization = f"Bearer {access_token}"
+    if not authorization or not secrets.compare_digest(authorization, expected_authorization):
+        raise HTTPException(status_code=401, detail="Cloud OCR access token is missing or invalid.")
+
+    _decode_ocr_image(req.image_data)
+    try:
+        daily_limit = int(os.getenv("OCR_DAILY_LIMIT", "20"))
+    except ValueError as exc:
+        raise HTTPException(status_code=503, detail="Cloud OCR server limit is misconfigured.") from exc
+    if daily_limit < 1 or daily_limit > 1000:
+        raise HTTPException(status_code=503, detail="Cloud OCR daily limit must be between 1 and 1000.")
+    if not _reserve_ocr_request(daily_limit):
+        raise HTTPException(status_code=429, detail="Cloud OCR daily request limit reached.")
+
+    payload = {
+        "src": req.image_data,
+        "formats": ["text"],
+        "metadata": {"improve_mathpix": False},
+    }
+    timeout = aiohttp.ClientTimeout(total=25)
+    try:
+        async with aiohttp.ClientSession(timeout=timeout) as session:
+            async with session.post(
+                "https://api.mathpix.com/v3/text",
+                headers={"app_id": app_id, "app_key": app_key},
+                json=payload,
+            ) as response:
+                if response.status >= 400:
+                    raise HTTPException(
+                        status_code=502,
+                        detail=f"Mathpix OCR request failed (HTTP {response.status}).",
+                    )
+                result = await response.json(content_type=None)
+    except HTTPException:
+        raise
+    except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
+        raise HTTPException(status_code=502, detail="Mathpix OCR service is unavailable.") from exc
+
+    text = result.get("text") if isinstance(result, dict) else None
+    if not isinstance(text, str) or not text.strip():
+        raise HTTPException(status_code=502, detail="Mathpix did not return readable text.")
+
+    return JSONResponse(
+        content={
+            "text": text[:60_000],
+            "confidence": result.get("confidence"),
+            "is_handwritten": result.get("is_handwritten"),
+        },
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @app.get("/voices")

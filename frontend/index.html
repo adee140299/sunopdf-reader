@@ -128,6 +128,8 @@
           <div style="display:flex; align-items:center; gap:6px;">
             <span class="ocr-badge" id="ocrBadge" style="display:none;">✓ OCR</span>
             <button type="button" class="btn sm" id="rescanOcrBtn" title="Scan page with Hindi + English OCR">🔍 Scan OCR</button>
+            <button type="button" class="btn sm" id="mathpixOcrBtn" title="Send only this page to Mathpix after confirmation" style="display:none;">☁ Math OCR</button>
+            <button type="button" class="btn sm" id="reviewOcrBtn" title="Review or edit recognized text" style="display:none;">✏️ Review text</button>
           </div>
         </div>
 
@@ -247,6 +249,25 @@
           </select>
           <div class="hint">
             Photo-based / scanned PDF pages automatically scan using free browser OCR (Tesseract.js) and stay cached offline on your device!
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="settingOcrMode">OCR Profile</label>
+          <select id="settingOcrMode" class="select">
+            <option value="print">Printed text (faster)</option>
+            <option value="handwriting">Handwriting (best effort, slower)</option>
+          </select>
+          <div class="hint">
+            Handwriting mode tries three page layouts using on-device OCR. Results can be inaccurate, especially for difficult writing; verify the text before listening. PDF pages are not uploaded.
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="settingOcrAccessToken">Private cloud OCR token (optional)</label>
+          <input type="password" id="settingOcrAccessToken" class="input" autocomplete="off" placeholder="Only needed for private server testing" />
+          <div class="hint">
+            Kept only in this open tab, not saved in app settings. Cloud OCR sends only the current page to Mathpix after confirmation. Do not use a shared token for a public release.
           </div>
         </div>
 
@@ -508,6 +529,25 @@
         <button type="submit" class="btn primary">Find</button>
       </form>
       <div id="pdfSearchResults" class="bm-list"></div>
+    </div>
+  </div>
+
+  <!-- OCR Text Review Modal -->
+  <div class="modal-backdrop" id="ocrReviewModal">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <h3>Review recognized text</h3>
+        <button class="icon-btn" data-close="ocrReviewModal" aria-label="Close OCR review">✕</button>
+      </div>
+      <p class="hint" id="ocrReviewHint">
+        OCR may misread handwriting, symbols, and equations. Correct the text before listening.
+      </p>
+      <label for="ocrReviewText">Text to read aloud</label>
+      <textarea id="ocrReviewText" class="input ocr-review-text" rows="12" spellcheck="false"></textarea>
+      <div class="modal-actions">
+        <button type="button" class="btn" data-close="ocrReviewModal">Cancel</button>
+        <button type="button" class="btn primary" id="saveOcrReviewBtn">Save reviewed text</button>
+      </div>
     </div>
   </div>
 

@@ -36,14 +36,21 @@
     return dbPromise;
   }
 
-  /* ---- OCR Cache v2 (invalidates old hard-thresholded Hindi OCR caches automatically!) ---- */
-  async function getOcrCache(pdfId, pageNum, lang) {
+  function getOcrCacheKey(pdfId, pageNum, lang, mode) {
+    const version = mode === 'handwriting'
+      ? 'handwriting-hq1'
+      : mode === 'mathpix' ? 'mathpix-v1' : 'hq2';
+    return `${pdfId}::${pageNum}::${lang}::${version}`;
+  }
+
+  /* ---- OCR Cache v2; handwriting results are stored separately from print OCR ---- */
+  async function getOcrCache(pdfId, pageNum, lang, mode = 'print') {
     if (!pdfId) return null;
     try {
       const db = await openDB();
       return await new Promise((resolve) => {
         const tx = db.transaction(STORE_OCR, 'readonly');
-        const req = tx.objectStore(STORE_OCR).get(`${pdfId}::${pageNum}::${lang}::hq2`);
+        const req = tx.objectStore(STORE_OCR).get(getOcrCacheKey(pdfId, pageNum, lang, mode));
         req.onsuccess = () => resolve(req.result ? req.result.data : null);
         req.onerror = () => resolve(null);
       });
@@ -52,24 +59,29 @@
     }
   }
 
-  async function saveOcrCache(pdfId, pageNum, lang, data) {
-    if (!pdfId || !data) return;
+  async function saveOcrCache(pdfId, pageNum, lang, data, mode = 'print') {
+    if (!pdfId || !data) return false;
     try {
       const db = await openDB();
-      await new Promise((resolve) => {
+      return await new Promise((resolve) => {
         const tx = db.transaction(STORE_OCR, 'readwrite');
         tx.objectStore(STORE_OCR).put({
-          key: `${pdfId}::${pageNum}::${lang}::hq2`,
+          key: getOcrCacheKey(pdfId, pageNum, lang, mode),
           pdfId,
           pageNum,
           lang,
+          mode,
           data,
           savedAt: Date.now()
         });
         tx.oncomplete = () => resolve(true);
         tx.onerror = () => resolve(false);
+        tx.onabort = () => resolve(false);
       });
-    } catch (e) {}
+    } catch (e) {
+      console.warn('OCR result could not be saved to device storage:', e);
+      return false;
+    }
   }
 
   async function clearOcrCacheForPdf(pdfId) {

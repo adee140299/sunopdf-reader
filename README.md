@@ -24,7 +24,8 @@ Microsoft Edge browser jaisa **Read Aloud PDF Reader** — jo **Android & iPhone
 - **Auto-Detect Mixed Hindi + English:** Devanagari (`अ-ह`) sentences apne aap Hindi Neural voice se aur English sentences English Neural voice se padhe jaate hain.
 - **Local PDF Storage:** PDFs device ke IndexedDB mein rehti hain aur offline available hoti hain. Cloud sync is paused until authenticated, per-user access can be enforced.
 - **Library Tools:** Search and folder filters, sort by recently added/title/reading progress, compact mobile layout, and a safer overflow menu for delete.
-- **Reader Extras:** Active sentence highlighting, click any sentence to start reading, **auto-resume** last page & sentence, bookmarks, in-PDF search, speed control (`0.75x` – `2.0x`), sleep timer, dark/light theme, Kindle-style estimated time left for the page, next chapter (when the PDF has chapter bookmarks), and whole book at the selected speed. Mobile PDF view automatically trims blank page margins while preserving a small safety margin; reflowed Text view removes the PDF layout entirely. A−/A+ font controls are available in Text view, and mobile readers can swipe horizontally or switch back to vertical scrolling. The dismissible time card auto-hides after 7 seconds.
+- **Reader Extras:** Active sentence highlighting, click any sentence to start reading, **auto-resume** last page & sentence, bookmarks, in-PDF search, speed control (`0.75x` – `2.0x`), sleep timer, dark/light theme, Kindle-style estimated time left for the page, next chapter (when the PDF has chapter bookmarks), and whole book at the selected speed. PDF view preserves the complete original page and supports zoom; reflowed Text view removes the PDF layout entirely. A−/A+ font controls are available in Text view, and mobile readers can swipe horizontally or switch back to vertical scrolling. The dismissible time card auto-hides after 7 seconds.
+- **Handwritten Notes OCR:** Tesseract.js provides local best-effort OCR, with separate caching for handwriting. You can review and correct recognized text before listening. An optional Mathpix mode can process only the current page after a confirmation; the full PDF is never sent. Handwriting and equations can still need correction.
 
 ---
 
@@ -70,6 +71,17 @@ Create a new GitHub repo (e.g. `sunopdf-reader`) and push this folder to `main`.
 3. Select your repo — Render auto-detects `render.yaml` (`rootDir: backend`).
 4. Click **Apply / Deploy**.
 5. Copy your live URL (e.g., `https://sunopdf-tts-backend.onrender.com`).
+
+#### Optional Mathpix OCR for private testing
+
+Mathpix OCR is disabled until configured. To try it on a private test backend:
+
+1. Create a Mathpix account and set `MATHPIX_APP_ID`, `MATHPIX_APP_KEY`, and a long random `OCR_ACCESS_TOKEN` as backend environment secrets. Never put the Mathpix app key in frontend code or commit it.
+2. Optionally set `OCR_DAILY_LIMIT` (default: 20 page requests per server process per UTC day).
+3. In SunoPDF Settings, enter the same private access token for the current browser tab. On a scanned page, choose **Math OCR** and confirm the prompt. Only a rendered image of that page is sent; OCR text is saved locally and opens in the review editor.
+4. The backend sends Mathpix `metadata.improve_mathpix: false`. Mathpix documents that image/result content is not persisted for later retrieval in this mode, while request/billing metadata may still be retained. Review the provider's current privacy and pricing terms before use.
+
+This is a private-testing gate, not public-release authentication: the access token is shared and the daily cap is in-memory. Do not enable this paid OCR endpoint for a public app until login and persistent per-user quotas are added.
 
 ### 3. Deploy Free Frontend on GitHub Pages (or Cloudflare Pages / Vercel)
 - **GitHub Pages:** Repo → **Settings** → **Pages** → Source: `main` branch (`/frontend` folder or copy contents to root).

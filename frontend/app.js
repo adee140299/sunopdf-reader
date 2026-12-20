@@ -8,6 +8,10 @@
   const SPEED_STEPS = [0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
   const ESTIMATED_WORDS_PER_MINUTE = 155;
   const READING_TIME_AUTO_HIDE_MS = 7000;
+  const MATHPIX_CONSENT_MESSAGE =
+    'SunoPDF will send only the image of this page to Mathpix for handwriting and math OCR. ' +
+    'The page may contain private information and the provider may charge for use. ' +
+    'The full PDF will not be sent. Continue?';
 
   const DEMO_DOC = {
     id: 'demo_bilingual_v1',
@@ -752,8 +756,9 @@
       return state.pagesData.get(pageNum);
     }
     if (!state.activePdf || state.activePdf.isDemo) return null;
-    const ocrLang = window.SunoConfig.getSettings().ocrLang || 'eng+hin';
-    const pageData = await window.SunoPDFEngine.extractPage(pageNum, ocrLang);
+    const settings = window.SunoConfig.getSettings();
+    const ocrLang = settings.ocrLang || 'eng+hin';
+    const pageData = await window.SunoPDFEngine.extractPage(pageNum, ocrLang, settings.ocrMode || 'print');
     state.pagesData.set(pageNum, pageData);
     renderTextPageContent(pageNum, pageData);
     return pageData;
@@ -1414,6 +1419,11 @@
     $('pageNumberInput').value = pageNum;
     $('readerDocMeta').textContent = `Page ${pageNum} of ${state.numPages}`;
     $('ocrBadge').style.display = pd && pd.fromOcr ? 'inline-flex' : 'none';
+    $('ocrBadge').textContent = pd && pd.reviewed
+      ? '✓ Reviewed'
+      : pd && pd.needsReview ? '⚠ Verify OCR' : '✓ OCR';
+    $('reviewOcrBtn').style.display = pd && pd.fromOcr ? '' : 'none';
+    $('mathpixOcrBtn').style.display = pd && (pd.isLikelyScanned || pd.fromOcr) ? '' : 'none';
     updateBookmarkButton();
     updateReadingTimeEstimates();
   }
@@ -1436,16 +1446,20 @@
 
   async function triggerOcrForPage(pageNum, autoStartPlay = false) {
     if (!state.activePdf || state.activePdf.isDemo || state.isOcrRunning) return;
-    const lang = window.SunoConfig.getSettings().ocrLang || 'eng+hin';
+    const settings = window.SunoConfig.getSettings();
+    const lang = settings.ocrLang || 'eng+hin';
+    const ocrMode = settings.ocrMode || 'print';
     state.isOcrRunning = true;
     $('rescanOcrBtn').disabled = true;
-    setOcrProgressUI(true, `Scanning Page ${pageNum} (${lang} OCR)...`, 0.04);
+    const modeLabel = ocrMode === 'handwriting' ? 'local handwriting' : lang;
+    setOcrProgressUI(true, `Scanning Page ${pageNum} (${modeLabel} OCR)...`, 0.04);
 
     try {
       const ocrData = await window.SunoPDFEngine.runOcrOnPage(
         pageNum,
         lang,
-        ({ status, progress }) => setOcrProgressUI(true, `Page ${pageNum}: ${status}`, progress)
+        ({ status, progress }) => setOcrProgressUI(true, `Page ${pageNum}: ${status}`, progress),
+        ocrMode
       );
 
       state.pagesData.set(pageNum, ocrData);
@@ -1457,8 +1471,11 @@
       setOcrProgressUI(false);
 
       if (ocrData.sentences.length > 0) {
-        showToast(`Page ${pageNum} scanned! ${ocrData.sentences.length} lines ready. Tap any word to read! ✅`);
-        if (autoStartPlay) {
+        const reviewNotice = ocrData.needsReview
+          ? ' Handwriting result is uncertain; check it in Text View.'
+          : '';
+        showToast(`Page ${pageNum} scanned! ${ocrData.sentences.length} lines ready.${reviewNotice}`, 4200);
+        if (autoStartPlay && !ocrData.needsReview) {
           syncActivePageState(pageNum, 0, 0);
           startReading(0, 0);
         }
@@ -1472,6 +1489,270 @@
     } finally {
       state.isOcrRunning = false;
       $('rescanOcrBtn').disabled = false;
+    }
+  }
+
+  function mathpixMarkdownToSpeechText(markdown) {
+    let text = String(markdown || '')
+      .replace(/```[\s\S]*?```/g, ' ')
+      .replace(/\\(?:begin|end)\{[^}]+\}/g, ' ')
+      .replace(/\\(?:text|mathrm|mathbf|mathit)\{([^{}]*)\}/g, '$1')
+      .replace(/\\\(|\\\)|\\\[|\\\]/g, ' ')
+      .replace(/\\\\/g, '\n')
+      .replace(/\$\$?([^$]+)\$\$?/g, '$1');
+
+    for (let pass = 0; pass < 4; pass += 1) {
+      text = text
+        .replace(/\\(?:d?frac)\{([^{}]+)\}\{([^{}]+)\}/g, '$1 divided by $2')
+        .replace(/\\sqrt(?:\[[^\]]+\])?\{([^{}]+)\}/g, 'square root of $1')
+        .replace(/([A-Za-z0-9])_\{([^{}]+)\}/g, '$1 subscript $2')
+        .replace(/([A-Za-z0-9])\^\{([^{}]+)\}/g, '$1 to the power $2');
+    }
+
+    const latexWords = {
+      alpha: 'alpha', beta: 'beta', gamma: 'gamma', Gamma: 'gamma',
+      delta: 'delta', Delta: 'delta', epsilon: 'epsilon', varepsilon: 'epsilon',
+      zeta: 'zeta', eta: 'eta', theta: 'theta', vartheta: 'theta',
+      kappa: 'kappa', lambda: 'lambda', Lambda: 'lambda', mu: 'mu',
+      nu: 'nu', xi: 'xi', Xi: 'xi', pi: 'pi', varpi: 'pi',
+      rho: 'rho', varrho: 'rho', sigma: 'sigma', varsigma: 'sigma',
+      tau: 'tau', phi: 'phi', varphi: 'phi', chi: 'chi', psi: 'psi',
+      Psi: 'psi', omega: 'omega', Omega: 'omega', times: 'times', cdot: 'times',
+      pm: 'plus or minus',
+      approx: 'approximately equal to', neq: 'not equal to', leq: 'less than or equal to',
+      geq: 'greater than or equal to', infty: 'infinity', rightarrow: 'goes to',
+      to: 'goes to', div: 'divided by', propto: 'is proportional to',
+      perp: 'is perpendicular to', parallel: 'is parallel to',
+      sum: 'sum', int: 'integral', oint: 'closed integral', partial: 'partial',
+      nabla: 'nabla', degree: 'degrees', sin: 'sine', cos: 'cosine', tan: 'tangent',
+      log: 'log', ln: 'natural log', lim: 'limit'
+    };
+    text = text
+      .replace(/\\([A-Za-z]+)/g, (_match, command) => latexWords[command] || ' ')
+      .replace(/\\%/g, ' percent ')
+      .replace(/([A-Za-z0-9])_([A-Za-z0-9]+)/g, '$1 subscript $2')
+      .replace(/([A-Za-z0-9])\^([A-Za-z0-9]+)/g, '$1 to the power $2')
+      .replace(/[{}$`*_#]/g, ' ')
+      .replace(/[=]/g, ' equals ')
+      .replace(/[+]/g, ' plus ')
+      .replace(/[×·]/g, ' times ')
+      .replace(/[÷/]/g, ' divided by ')
+      .replace(/[−-]/g, ' minus ')
+      .replace(/[≤]/g, ' less than or equal to ')
+      .replace(/[≥]/g, ' greater than or equal to ')
+      .replace(/[≠]/g, ' not equal to ')
+      .replace(/[≈]/g, ' approximately equal to ')
+      .replace(/\|/g, ' ')
+      .replace(/[ \t]+/g, ' ')
+      .replace(/ *\n */g, '\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+
+    return text;
+  }
+
+  function openOcrReviewModal(pageNum = state.currentPage) {
+    const pageData = state.pagesData.get(pageNum);
+    if (!pageData || !pageData.fromOcr) {
+      showToast('Run OCR on this scanned page before reviewing its text.');
+      return;
+    }
+    $('ocrReviewText').value = (pageData.sentences || []).join('\n');
+    const source = pageData.ocrSource === 'mathpix' ? 'Mathpix cloud OCR' : 'On-device OCR';
+    const confidence = Number.isFinite(pageData.ocrConfidence)
+      ? ` • OCR confidence ${Math.round(pageData.ocrConfidence)}%`
+      : '';
+    $('ocrReviewHint').textContent =
+      `Page ${pageNum} • ${source}${confidence}. Check words, symbols, and equations; corrections are saved on this device.`;
+    $('ocrReviewModal').dataset.page = String(pageNum);
+    openModal('ocrReviewModal');
+  }
+
+  async function saveReviewedOcrText() {
+    const pageNum = Number($('ocrReviewModal').dataset.page) || state.currentPage;
+    const pageData = state.pagesData.get(pageNum);
+    if (!pageData || !pageData.fromOcr) {
+      closeModal('ocrReviewModal');
+      return;
+    }
+
+    const sentences = $('ocrReviewText').value
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean);
+    if (!sentences.length) {
+      showToast('Add or keep at least one line of recognized text.');
+      return;
+    }
+
+    const reviewedLines = sentences.map((text) => ({ text, rects: [], words: [] }));
+    const reviewedPageData = {
+      ...pageData,
+      lines: reviewedLines,
+      sentences,
+      rawText: sentences.join('\n'),
+      reviewed: true,
+      needsReview: false
+    };
+    state.pagesData.set(pageNum, reviewedPageData);
+    renderTextPageContent(pageNum, reviewedPageData);
+    renderPdfPageOverlay(pageNum, reviewedPageData);
+    if (pageNum === state.currentPage) {
+      syncActivePageState(pageNum, 0, 0);
+    }
+
+    const settings = window.SunoConfig.getSettings();
+    const lang = reviewedPageData.ocrLang || settings.ocrLang || 'eng+hin';
+    const mode = reviewedPageData.ocrMode || settings.ocrMode || 'print';
+    const saved = await window.SunoStorage.saveOcrCache(
+      state.activePdf && state.activePdf.id,
+      pageNum,
+      lang,
+      {
+        lines: reviewedLines,
+        confidence: reviewedPageData.ocrConfidence,
+        ocrMode: mode,
+        ocrSource: reviewedPageData.ocrSource || 'local',
+        reviewed: true,
+        needsReview: false,
+        originalMathpixText: reviewedPageData.originalMathpixText || ''
+      },
+      mode
+    );
+    window.SunoPDFEngine.clearPageCache();
+    closeModal('ocrReviewModal');
+    showToast(
+      saved
+        ? 'Reviewed text saved on this device. You can now listen.'
+        : 'Text updated for this session, but could not be saved to device storage.',
+      4200
+    );
+  }
+
+  async function triggerMathpixOcrForPage(pageNum) {
+    if (!state.activePdf || state.activePdf.isDemo || state.isOcrRunning) return;
+    const accessToken = $('settingOcrAccessToken').value.trim();
+    if (!accessToken) {
+      showToast('Add your private OCR access token in Settings first.', 4200);
+      return;
+    }
+
+    const settings = window.SunoConfig.getSettings();
+    const backendUrl = String(settings.ttsBackendUrl || '').trim().replace(/\/+$/, '');
+    if (!backendUrl) {
+      showToast('Set the OCR-enabled backend URL in Settings first.', 4200);
+      return;
+    }
+    let backendOrigin;
+    try {
+      const parsedBackendUrl = new URL(backendUrl);
+      const isLocalBackend = ['localhost', '127.0.0.1', '[::1]'].includes(parsedBackendUrl.hostname);
+      if (parsedBackendUrl.protocol !== 'https:' && !isLocalBackend) {
+        showToast('Cloud OCR requires an HTTPS backend.', 4200);
+        return;
+      }
+      backendOrigin = parsedBackendUrl.href.replace(/\/+$/, '');
+    } catch {
+      showToast('Enter a valid backend URL in Settings before using cloud OCR.', 4200);
+      return;
+    }
+    try {
+      const statusResponse = await fetch(`${backendOrigin}/ocr/status`, { cache: 'no-store' });
+      const status = await statusResponse.json().catch(() => ({}));
+      if (!statusResponse.ok || !status.enabled) {
+        showToast(statusResponse.ok
+          ? 'Cloud OCR is not configured on this backend yet.'
+          : status.detail || `Could not check cloud OCR status (HTTP ${statusResponse.status}).`, 4500);
+        return;
+      }
+    } catch (err) {
+      console.error('Cloud OCR status check failed:', err);
+      showToast('Could not check cloud OCR setup. No page was sent.', 4500);
+      return;
+    }
+    if (!window.confirm(MATHPIX_CONSENT_MESSAGE)) return;
+
+    state.isOcrRunning = true;
+    $('rescanOcrBtn').disabled = true;
+    $('mathpixOcrBtn').disabled = true;
+    setOcrProgressUI(true, `Preparing Page ${pageNum} for Mathpix OCR...`, 0.1);
+    try {
+      const imageData = await window.SunoPDFEngine.renderPageForCloudOcr(pageNum);
+      setOcrProgressUI(true, `Sending only Page ${pageNum} for handwriting/math OCR...`, 0.45);
+      const response = await fetch(`${backendOrigin}/ocr/mathpix`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${accessToken}`
+        },
+        body: JSON.stringify({ image_data: imageData })
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(payload.detail || `Cloud OCR failed (HTTP ${response.status}).`);
+      }
+
+      const speechText = mathpixMarkdownToSpeechText(payload.text);
+      const sentences = speechText.split(/\n+/).map((line) => line.trim()).filter(Boolean);
+      if (!sentences.length) throw new Error('Mathpix did not return readable text for this page.');
+
+      const confidence = Number.isFinite(payload.confidence)
+        ? Math.round(payload.confidence * 100)
+        : null;
+      const lines = sentences.map((text) => ({ text, rects: [], words: [] }));
+      const pageData = {
+        pageNum,
+        lines,
+        sentences,
+        rawText: sentences.join('\n'),
+        isLikelyScanned: true,
+        isEmptyOrImageOnly: false,
+        fromOcr: true,
+        ocrLang: settings.ocrLang || 'eng+hin',
+        ocrMode: 'mathpix',
+        ocrSource: 'mathpix',
+        ocrConfidence: confidence,
+        reviewed: false,
+        needsReview: true,
+        originalMathpixText: payload.text
+      };
+      state.pagesData.set(pageNum, pageData);
+      renderTextPageContent(pageNum, pageData);
+      renderPdfPageOverlay(pageNum, pageData);
+      if (pageNum === state.currentPage) syncActivePageState(pageNum, 0, 0);
+
+      const cached = await window.SunoStorage.saveOcrCache(
+        state.activePdf.id,
+        pageNum,
+        pageData.ocrLang,
+        {
+          lines,
+          confidence,
+          ocrMode: 'mathpix',
+          ocrSource: 'mathpix',
+          reviewed: false,
+          needsReview: true,
+          originalMathpixText: payload.text
+        },
+        'mathpix'
+      );
+      window.SunoPDFEngine.clearPageCache();
+      setOcrProgressUI(false);
+      showToast(
+        cached
+          ? 'Mathpix result saved locally. Review it before listening.'
+          : 'Mathpix result received. Review it, but it could not be cached locally.',
+        4200
+      );
+      openOcrReviewModal(pageNum);
+    } catch (err) {
+      console.error('Mathpix OCR failed:', err);
+      setOcrProgressUI(false);
+      showToast(err.message || 'Cloud OCR failed.', 5000);
+    } finally {
+      state.isOcrRunning = false;
+      $('rescanOcrBtn').disabled = false;
+      $('mathpixOcrBtn').disabled = false;
     }
   }
 
@@ -1743,7 +2024,9 @@
     if (!state.activePdf || state.activePdf.isDemo) return;
     if (!state.isScannedBook) return; // Don't waste OCR time on images inside normal text ebooks!
     const myToken = state.batchScanToken;
-    const lang = window.SunoConfig.getSettings().ocrLang || 'eng+hin';
+    const settings = window.SunoConfig.getSettings();
+    const lang = settings.ocrLang || 'eng+hin';
+    const ocrMode = settings.ocrMode || 'print';
     const total = state.numPages;
 
     // Order: startPage, then forward to end, then earlier pages
@@ -1781,7 +2064,8 @@
             if (myToken !== state.batchScanToken) return;
             const overall = (doneCount + (progress || 0)) / scanTotal;
             setOcrProgressUI(true, `Fast scanning PDF: Page ${p} (${doneCount + 1}/${scanTotal})...`, overall);
-          }
+          },
+          ocrMode
         );
 
         if (myToken !== state.batchScanToken) break;
@@ -1968,6 +2252,7 @@
     $('settingSpeed').value = String(s.speed);
     $('settingAutoNext').value = String(s.autoNextPage);
     $('settingOcrLang').value = s.ocrLang || 'eng+hin';
+    $('settingOcrMode').value = s.ocrMode || 'print';
     $('settingSmartFilter').value = String(s.smartFilter !== false);
     $('settingAutoHideSec').value = String(s.autoHideControlsSec !== undefined ? s.autoHideControlsSec : 5);
     $('settingBackendUrl').value = s.ttsBackendUrl;
@@ -2276,6 +2561,9 @@
       highlightWord(state.currentPage, state.activeSentenceIndex, state.activeWordIndex, false);
     });
     $('rescanOcrBtn').addEventListener('click', () => triggerOcrForPage(state.currentPage, false));
+    $('mathpixOcrBtn').addEventListener('click', () => triggerMathpixOcrForPage(state.currentPage));
+    $('reviewOcrBtn').addEventListener('click', () => openOcrReviewModal(state.currentPage));
+    $('saveOcrReviewBtn').addEventListener('click', saveReviewedOcrText);
 
     // Re-fit rendered PDF pages cleanly when rotating phone / resizing browser
     let resizeTimer = null;
@@ -2298,8 +2586,11 @@
 
     // Settings persistence
     const saveVoiceAndBackend = () => {
-      const prevSmartFilter = window.SunoConfig.getSettings().smartFilter !== false;
+      const previousSettings = window.SunoConfig.getSettings();
+      const prevSmartFilter = previousSettings.smartFilter !== false;
+      const prevOcrMode = previousSettings.ocrMode || 'print';
       const nextSmartFilter = $('settingSmartFilter').value === 'true';
+      const nextOcrMode = $('settingOcrMode').value || 'print';
 
       window.SunoConfig.saveSettings({
         voiceEngine: $('settingVoiceEngine').value,
@@ -2310,6 +2601,7 @@
         speed: Number($('settingSpeed').value) || 1.0,
         autoNextPage: $('settingAutoNext').value === 'true',
         ocrLang: $('settingOcrLang').value || 'eng+hin',
+        ocrMode: nextOcrMode,
         smartFilter: nextSmartFilter,
         autoHideControlsSec: Number($('settingAutoHideSec').value) || 0,
         ttsBackendUrl: $('settingBackendUrl').value
@@ -2329,14 +2621,19 @@
           syncActivePageState(cur, 0, 0);
         });
       }
-      showToast('Settings saved! ✅');
+      showToast(
+        prevOcrMode !== nextOcrMode && state.activePdf
+          ? 'OCR mode saved. Reopen this PDF to rescan with the new mode.'
+          : 'Settings saved! ✅',
+        3800
+      );
     };
 
     $('saveSettingsBtn').addEventListener('click', saveVoiceAndBackend);
     [
       'settingVoiceEngine', 'settingNaturalMode', 'settingVoiceMode',
       'settingHiVoice', 'settingEnVoice', 'settingSpeed', 'settingAutoNext',
-      'settingOcrLang', 'settingSmartFilter', 'settingAutoHideSec'
+      'settingOcrLang', 'settingOcrMode', 'settingSmartFilter', 'settingAutoHideSec'
     ].forEach((id) => {
       $(id).addEventListener('change', saveVoiceAndBackend);
     });

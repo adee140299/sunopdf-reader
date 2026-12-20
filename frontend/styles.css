@@ -1601,6 +1601,21 @@ body.theme-light .focus-reader-mode-toggle {
   font-size: 1.02rem;
 }
 
+.ocr-review-text {
+  min-height: 42vh;
+  margin-top: 8px;
+  resize: vertical;
+  line-height: 1.6;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 12px;
+}
+
 .dest-grid {
   display: grid;
   grid-template-columns: minmax(110px, 140px);
