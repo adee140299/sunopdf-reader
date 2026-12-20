@@ -726,6 +726,7 @@
   let dictCurrentWord = '';
   let dictCurrentLocation = null; // { pageNum, lineIdx, wordIdx }
   let pendingSelectedText = '';
+  const dictCache = new Map();
 
   function cleanLookupWord(raw) {
     return String(raw || '')
@@ -734,6 +735,10 @@
       .replace(/^["'“”‘’()[\]{},.;:!?।—–\-]+|["'“”‘’()[\]{},.;:!?।—–\-]+$/g, '')
       .trim()
       .slice(0, 80);
+  }
+
+  function cleanGloss(text) {
+    return String(text || '').replace(/[,;।.\s]+$/, '').trim();
   }
 
   async function fetchDefinitionClientFallback(word) {
@@ -756,8 +761,8 @@
         );
         if (res.ok) {
           const j = await res.json();
-          const t = (j && j.responseData && j.responseData.translatedText) || '';
-          if (t && t.toLowerCase() !== q.toLowerCase()) return t.trim();
+          const t = cleanGloss((j && j.responseData && j.responseData.translatedText) || '');
+          if (t && t.toLowerCase() !== q.toLowerCase()) return t;
         }
       } catch (e) {}
       return '';
@@ -824,22 +829,53 @@
   }
 
   async function lookupWordMeaning(word) {
+    const cacheKey = word.toLowerCase();
+    if (dictCache.has(cacheKey)) return dictCache.get(cacheKey);
+
+    // Query free CORS-enabled dictionary APIs directly from the user's browser first.
+    // Avoids Render cold-start latency and shared cloud-IP rate limits (429 on gtx/MyMemory).
+    const direct = await fetchDefinitionClientFallback(word);
+    if (direct && direct.hindi_meaning && direct.english_meaning) {
+      dictCache.set(cacheKey, direct);
+      return direct;
+    }
+
+    // Fallback/enrichment via backend /define if either meaning is still missing
     const backendUrl = (window.SunoConfig.getSettings().ttsBackendUrl || '').replace(/\/+$/, '');
     if (backendUrl) {
       const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 6500);
+      const timer = setTimeout(() => ctrl.abort(), 5000);
       try {
         const res = await fetch(`${backendUrl}/define?word=${encodeURIComponent(word)}`, { signal: ctrl.signal });
         clearTimeout(timer);
         if (res.ok) {
           const data = await res.json();
-          if (data && (data.hindi_meaning || data.english_meaning)) return data;
+          if (data) {
+            const merged = {
+              word: direct.word || data.word || word,
+              source_lang: direct.source_lang || data.source_lang,
+              hindi_meaning: cleanGloss(direct.hindi_meaning || data.hindi_meaning || ''),
+              english_meaning: direct.english_meaning || data.english_meaning || '',
+              part_of_speech: direct.part_of_speech || data.part_of_speech || '',
+              phonetic: direct.phonetic || data.phonetic || '',
+              example: direct.example || data.example || '',
+              synonyms: (direct.synonyms && direct.synonyms.length ? direct.synonyms : data.synonyms) || []
+            };
+            if (merged.hindi_meaning || merged.english_meaning) {
+              dictCache.set(cacheKey, merged);
+              return merged;
+            }
+          }
         }
       } catch (e) {
         clearTimeout(timer);
       }
     }
-    return fetchDefinitionClientFallback(word);
+
+    if (direct && (direct.hindi_meaning || direct.english_meaning)) {
+      dictCache.set(cacheKey, direct);
+    }
+    return direct;
   }
 
   async function openWordMeaning(rawWord, pageNum = null, lineIdx = null, wordIdx = null) {

@@ -375,15 +375,19 @@ def _clean_lookup_word(raw: str) -> str:
     return s.strip()[:80]
 
 
+def _clean_gloss(text: str) -> str:
+    return re.sub(r"[,;।.\s]+$", "", (text or "").strip()).strip()
+
+
 async def _fetch_translate(session: aiohttp.ClientSession, text: str, sl: str, tl: str) -> str:
     """Translate using free public endpoints with fallback (no API key required)."""
-    # 1. Google public gtx translate endpoint (very fast & accurate for single Hindi/English words)
+    # 1. Google public gtx translate endpoint (very fast & accurate when not rate-limited)
     try:
         url = (
             f"https://translate.googleapis.com/translate_a/single"
             f"?client=gtx&sl={sl}&tl={tl}&dt=t&dt=bd&q={quote(text)}"
         )
-        async with session.get(url, timeout=aiohttp.ClientTimeout(total=6)) as resp:
+        async with session.get(url, timeout=aiohttp.ClientTimeout(total=4)) as resp:
             if resp.status == 200:
                 data = await resp.json(content_type=None)
                 if isinstance(data, list) and data and isinstance(data[0], list):
@@ -395,10 +399,10 @@ async def _fetch_translate(session: aiohttp.ClientSession, text: str, sl: str, t
                             if isinstance(group, list) and len(group) > 1 and isinstance(group[1], list):
                                 for term in group[1][:3]:
                                     if isinstance(term, str) and term.strip() and term.strip() not in extras and term.strip().lower() != primary.lower():
-                                        extras.append(term.strip())
+                                        extras.append(_clean_gloss(term))
                     if primary:
-                        out = ", ".join([primary] + extras[:2]) if extras else primary
-                        return re.sub(r"[,;\s]+$", "", out).strip()
+                        out = ", ".join([_clean_gloss(primary)] + [e for e in extras[:2] if e]) if extras else primary
+                        return _clean_gloss(out)
     except Exception:
         pass
 
@@ -408,8 +412,7 @@ async def _fetch_translate(session: aiohttp.ClientSession, text: str, sl: str, t
         async with session.get(url, timeout=aiohttp.ClientTimeout(total=6)) as resp:
             if resp.status == 200:
                 data = await resp.json(content_type=None)
-                translated = ((data or {}).get("responseData") or {}).get("translatedText") or ""
-                translated = translated.strip()
+                translated = _clean_gloss(((data or {}).get("responseData") or {}).get("translatedText") or "")
                 if translated and translated.lower() != text.lower():
                     return translated
     except Exception:
@@ -500,7 +503,11 @@ async def define_word(word: str = Query(..., min_length=1, max_length=100)):
         "synonyms": [],
     }
 
-    async with aiohttp.ClientSession() as session:
+    headers = {
+        "User-Agent": "Mozilla/5.0 (compatible; SunoPDF/2.16; +https://adee140299.github.io/sunopdf-reader/)",
+        "Accept": "application/json",
+    }
+    async with aiohttp.ClientSession(headers=headers) as session:
         if is_hindi:
             # Hindi word -> English translation + English definition + Hindi synonyms
             en_trans = await _fetch_translate(session, cleaned, "hi", "en")
@@ -547,7 +554,7 @@ def root():
     return {
         "app": "SunoPDF TTS Backend",
         "status": "ok",
-        "endpoints": ["/health", "/voices", "/tts", "/tts/timed", "/tts/stream"],
+        "endpoints": ["/health", "/voices", "/tts", "/tts/timed", "/tts/stream", "/define"],
     }
 
 
