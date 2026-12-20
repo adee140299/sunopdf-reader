@@ -12,13 +12,11 @@
     h1 { font-size: 1.8rem; }
     h2 { margin-top: 1.8rem; font-size: 1.15rem; }
     a { color: #7dd3fc; }
-    .draft { padding: 12px 14px; border: 1px solid #f59e0b; border-radius: 10px; background: #451a03; color: #fde68a; }
   </style>
 </head>
 <body>
   <h1>SunoPDF Privacy Policy</h1>
   <p>Last updated: December 20, 2026</p>
-  <p class="draft"><strong>Draft for review:</strong> Confirm the service providers and retention practices before using this page for a store submission.</p>
 
   <h2>PDFs and reading progress</h2>
   <p>PDFs, bookmarks, settings, OCR results, and reading progress are stored on your device. The current release does not upload, list, download, or delete PDFs in cloud storage. Older copies you previously uploaded to a cloud provider remain there until you remove them directly from that provider.</p>
@@ -26,7 +24,7 @@
   <h2>Read-aloud and text processing</h2>
   <p>When Natural Voice is used, SunoPDF sends the extracted text being read to the configured text-to-speech backend to create audio. The default backend is hosted on Render and uses an online speech service. The text is transmitted over HTTPS. The backend may temporarily keep generated audio and timing data in memory to serve repeat requests; this cache is not persistent storage. Do not send confidential or sensitive documents through Natural Voice. Device Voice uses the device's speech feature instead.</p>
   <p>Printed-text and best-effort handwriting OCR are performed on your device. The app downloads OCR language data from jsDelivr when required; PDF page images and recognized text are not sent to that OCR data host. Local OCR may be inaccurate and should be checked before listening.</p>
-  <p>Optional Mathpix OCR is disabled unless the backend is configured. If you enter the private OCR access token and confirm Math OCR, SunoPDF sends only a rendered image of the current page to the configured backend, which forwards it to Mathpix for handwriting and math recognition. The complete PDF is not sent. The recognized text is saved on your device. Requests use Mathpix <code>metadata.improve_mathpix: false</code>; Mathpix documents that image and OCR content are not persisted for later retrieval in this mode, though request/billing metadata may be retained. Mathpix's current privacy and pricing terms apply. Do not use this private-token feature in a public release.</p>
+  <p>Optional Mathpix OCR is disabled on the current public backend. If it is enabled in the future, you must enter an access token and confirm Math OCR before SunoPDF sends a rendered image of the current page to the configured backend, which forwards it to Mathpix for handwriting and math recognition. The complete PDF is not sent. The recognized text is saved on your device. Requests set Mathpix <code>metadata.improve_mathpix: false</code>. Mathpix is an external provider; its current privacy, retention, and pricing terms apply. This shared-token OCR feature is for private testing only and is not enabled for public use.</p>
   <p>When you request a word meaning, the requested word may be sent to Google Translate or MyMemory for Hindi-English lookup and to DictionaryAPI.dev for English definitions. These word lookups do not send the full PDF or page.</p>
 
   <h2>Network and service providers</h2>
@@ -36,6 +34,6 @@
   <p>Local data remains on your device until you delete it or clear the app's storage. Previously uploaded cloud copies must be deleted directly from the cloud provider. Speech and dictionary providers may handle requests according to their own retention policies; check their current terms before sending sensitive content.</p>
 
   <h2>Children and contact</h2>
-  <p>SunoPDF is a general-purpose PDF reader and is not designed to collect personal information from children. For privacy questions or requests, contact: <strong><a href="mailto:pay14299@gmail.com">pay14299@gmail.com</a></strong>.</p>
+  <p>SunoPDF is a general-audience PDF reader and is not specifically directed to children. For privacy questions or requests, contact: <strong><a href="mailto:pay14299@gmail.com">pay14299@gmail.com</a></strong>.</p>
 </body>
 </html>

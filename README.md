@@ -148,6 +148,6 @@ The native projects include SunoPDF launcher art and an iOS audio background cap
 
 ## Store Submission Readiness
 
-The privacy page at `frontend/privacy.html` remains a draft pending owner review. Verify the backend, speech provider, OCR-data host, translation, and retention disclosures before using it as the public Privacy Policy URL. Complete Google Play Data safety and Apple privacy disclosures from the final production configuration.
+The privacy page at `frontend/privacy.html` is the public policy and lists the current data flows and support contact. Update it when providers or features change. Complete Google Play Data safety and Apple privacy disclosures from the final production configuration.
 
-Store submission still needs developer-owned work: signed release credentials, store accounts, screenshots and listing text, age/content ratings, account verification, and the platform-specific testing/review steps. Do not bundle copyrighted books unless you own the rights or have permission. The current demo is synthetic sample text.
+Before store submission, complete the store listing and screenshots, age/content ratings, privacy/data-safety declarations, account verification, and platform-specific testing/review steps. Keep signing keys outside the repository and backed up securely. Do not bundle copyrighted books unless you own the rights or have permission. The current demo is synthetic sample text.
