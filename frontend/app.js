@@ -141,12 +141,9 @@
       isTextView ? 'Switch to original PDF view' : 'Switch to reflowed text view'
     );
     $('focusReaderModeToggle').style.display = isDemo ? 'none' : '';
-    $('readerFontDownBtn').title = isTextView
-      ? 'Decrease reading font size'
-      : 'Switch to Text view and decrease font size';
-    $('readerFontUpBtn').title = isTextView
-      ? 'Increase reading font size'
-      : 'Switch to Text view and increase font size';
+    $('focusReaderTools').style.display = mobileFocus && isTextView ? 'inline-flex' : 'none';
+    $('readerFontDownBtn').title = 'Decrease reading font size';
+    $('readerFontUpBtn').title = 'Increase reading font size';
 
     document.querySelectorAll('.pdf-page-stage').forEach((stage) => {
       stage.style.zoom = mobileFocus ? '1' : '';
@@ -161,7 +158,7 @@
   function changeFocusFontScale(delta) {
     const isDemo = Boolean(state.activePdf && state.activePdf.isDemo);
     if (!isDemo && (window.SunoConfig.getSettings().readerViewMode || 'pdf') !== 'text') {
-      $('viewTextModeBtn').click();
+      return;
     }
     state.focusZoom = Math.max(0.8, Math.min(1.6, Math.round((state.focusZoom + delta) * 100) / 100));
     applyFocusFontScale();
