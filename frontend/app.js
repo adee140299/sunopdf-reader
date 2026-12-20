@@ -50,6 +50,7 @@
     chapters: [],
     lockSubtitle: '',
     focusZoom: 1,
+    focusPdfZoom: 1,
     readingTimeHideTimer: null,
     pagesData: new Map(),      // pageNum -> pageData
     renderedPages: new Set(),  // pageNums whose PDF canvas is rendered
@@ -162,8 +163,29 @@
     $('focusReaderModeToggle').style.display = isDemo ? 'none' : '';
     $('focusReaderTools').style.display = mobileFocus ? 'inline-flex' : 'none';
     $('focusFontControls').style.display = mobileFocus && isTextView ? 'inline-flex' : 'none';
+    $('focusPdfZoomControls').style.display = mobileFocus && !isTextView && !isDemo ? 'inline-flex' : 'none';
+    $('readerPdfZoomScale').textContent = `${Math.round(state.focusPdfZoom * 100)}%`;
+    $('readerPdfZoomDownBtn').disabled = state.focusPdfZoom <= 1;
+    $('readerPdfZoomUpBtn').disabled = state.focusPdfZoom >= 2.5;
+    document.body.classList.toggle(
+      'pdf-zoomed',
+      mobileFocus && !isTextView && !isDemo && state.focusPdfZoom > 1
+    );
     const horizontalPageTurn = isMobilePageFlipEnabled();
     document.body.classList.toggle('mobile-page-turn-horizontal', horizontalPageTurn);
+    const zoomedPdf = mobileFocus && !isTextView && !isDemo && state.focusPdfZoom > 1;
+    document.querySelectorAll('.pdf-page-card').forEach((card) => {
+      if (zoomedPdf && horizontalPageTurn) {
+        const zoomedWidth = `${Math.ceil(window.innerWidth * state.focusPdfZoom)}px`;
+        card.style.flexBasis = zoomedWidth;
+        card.style.width = zoomedWidth;
+        card.style.maxWidth = zoomedWidth;
+      } else {
+        card.style.flexBasis = '';
+        card.style.width = '';
+        card.style.maxWidth = '';
+      }
+    });
     $('pageTurnModeBtn').textContent = horizontalPageTurn ? '↔' : '↕';
     $('pageTurnModeBtn').setAttribute(
       'aria-label',
@@ -176,7 +198,7 @@
     $('readerFontUpBtn').title = 'Increase reading font size';
 
     document.querySelectorAll('.pdf-page-stage').forEach((stage) => {
-      stage.style.zoom = mobileFocus ? '1' : '';
+      stage.style.zoom = mobileFocus && !isTextView ? String(state.focusPdfZoom) : '';
     });
 
     const textContainer = $('readerTextContainer');
@@ -192,6 +214,13 @@
     }
     state.focusZoom = Math.max(0.8, Math.min(1.6, Math.round((state.focusZoom + delta) * 100) / 100));
     applyFocusFontScale();
+  }
+
+  function changeFocusPdfZoom(delta) {
+    if (!state.focusMode || window.innerWidth > 768 || getReaderViewMode() !== 'pdf') return;
+    state.focusPdfZoom = Math.max(1, Math.min(2.5, Math.round((state.focusPdfZoom + delta) * 100) / 100));
+    applyFocusFontScale();
+    requestAnimationFrame(() => scrollToPage(state.currentPage, 'auto'));
   }
 
   function setFocusMode(enabled, hideReadingTime = false) {
@@ -211,6 +240,11 @@
     // Always keep the Time Remaining box closed by default; open only when user taps "Time left"
     setReadingTimePanelHidden(true);
     if (prev !== state.focusMode && state.activePdf && state.view === 'reader') {
+      if (window.innerWidth <= 768 && getReaderViewMode() === 'pdf' && !state.activePdf.isDemo) {
+        const pagesToRerender = [...state.renderedPages];
+        state.renderedPages.clear();
+        pagesToRerender.forEach((pageNum) => ensurePdfPageRendered(pageNum));
+      }
       requestAnimationFrame(() => scrollToPage(state.currentPage, 'auto'));
     }
   }
@@ -473,6 +507,7 @@
     state.averageWordsPerPage = 0;
     state.chapters = [];
     state.lockSubtitle = '';
+    state.focusPdfZoom = 1;
     lastWordPdfEl = null;
     lastWordTxtEl = null;
     lastLineTxtEl = null;
@@ -736,14 +771,24 @@
     state.renderedPages.add(pageNum);
     try {
       const wrapper = $('pdfCanvasWrapper');
-      const availableW = Math.max(260, Math.min(920, (wrapper.clientWidth || window.innerWidth - 40) - 24));
+      stage.style.width = '';
+      const availableW = Math.max(1, Math.min(920, stage.clientWidth || wrapper.clientWidth || window.innerWidth - 40));
+      let availableH;
+      if (state.focusMode && window.innerWidth <= 768) {
+        const card = stage.closest('.pdf-page-card');
+        const cardStyles = getComputedStyle(card);
+        const reservedHeight = parseFloat(cardStyles.paddingTop) + parseFloat(cardStyles.paddingBottom);
+        availableH = Math.max(1, Math.min(card.clientHeight, window.innerHeight) - reservedHeight);
+      }
       const size = await window.SunoPDFEngine.renderPageToCanvas(
         pageNum,
         canvas,
         availableW,
-        window.innerWidth <= 768
+        false,
+        availableH
       );
       if (size) {
+        stage.style.width = `${size.cssWidth}px`;
         stage.style.aspectRatio = `${size.cssWidth} / ${size.cssHeight}`;
         const crop = size.crop || { x: 0, y: 0, w: 1, h: 1 };
         stage.dataset.cropX = String(crop.x);
@@ -1447,9 +1492,14 @@
 
   function updateCurrentPageFromHorizontalScroll(scroller) {
     if (!isMobilePageFlipEnabled() || !state.numPages || window.SunoTTS.getState().isPlaying) return;
+    const zoomed = document.body.classList.contains('pdf-zoomed');
+    const pageWidth = Math.max(1, scroller.clientWidth * (zoomed ? state.focusPdfZoom : 1));
+    const pageIndex = zoomed
+      ? Math.floor(scroller.scrollLeft / pageWidth)
+      : Math.round(scroller.scrollLeft / pageWidth);
     const pageNum = Math.max(
       1,
-      Math.min(state.numPages, Math.round(scroller.scrollLeft / Math.max(1, scroller.clientWidth)) + 1)
+      Math.min(state.numPages, pageIndex + 1)
     );
     if (pageNum !== state.currentPage) {
       syncActivePageState(pageNum, 0, 0);
@@ -2364,6 +2414,8 @@
     });
     $('readerFontDownBtn').addEventListener('click', () => changeFocusFontScale(-0.1));
     $('readerFontUpBtn').addEventListener('click', () => changeFocusFontScale(0.1));
+    $('readerPdfZoomDownBtn').addEventListener('click', () => changeFocusPdfZoom(-0.25));
+    $('readerPdfZoomUpBtn').addEventListener('click', () => changeFocusPdfZoom(0.25));
     $('pageTurnModeBtn').addEventListener('click', () => {
       const current = window.SunoConfig.getSettings().mobilePageTurnMode || 'horizontal';
       const next = current === 'horizontal' ? 'vertical' : 'horizontal';

@@ -158,7 +158,7 @@
    * Render a PDF page onto a visible <canvas>, optionally trimming mobile whitespace.
    * Safe for multi-page continuous scrolling (tracks render tasks per page).
    */
-  async function renderPageToCanvas(pageNum, canvas, containerWidth, cropWhitespace = false) {
+  async function renderPageToCanvas(pageNum, canvas, containerWidth, cropWhitespace = false, containerHeight = null) {
     if (!activeDoc || !canvas) return null;
     const safePage = Math.max(1, Math.min(activeDoc.numPages, pageNum));
     const page = await activeDoc.getPage(safePage);
@@ -169,15 +169,23 @@
     }
 
     const baseViewport = page.getViewport({ scale: 1.0 });
-    const targetCssWidth = Math.max(260, Math.min(containerWidth || 760, 920));
-    const cssScale = targetCssWidth / baseViewport.width;
+    const targetCssWidth = Math.max(1, Math.min(containerWidth || 760, 920));
+    const maxCssHeight = Number.isFinite(containerHeight) && containerHeight > 0
+      ? containerHeight
+      : Infinity;
+    const cssScale = Math.min(
+      targetCssWidth / baseViewport.width,
+      maxCssHeight / baseViewport.height
+    );
+    const renderCssWidth = baseViewport.width * cssScale;
+    const renderCssHeight = baseViewport.height * cssScale;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const viewport = page.getViewport({ scale: cssScale * dpr });
 
     canvas.width = Math.round(viewport.width);
     canvas.height = Math.round(viewport.height);
-    canvas.style.width = `${Math.round(targetCssWidth)}px`;
-    canvas.style.height = `${Math.round(baseViewport.height * cssScale)}px`;
+    canvas.style.width = `${Math.round(renderCssWidth)}px`;
+    canvas.style.height = `${Math.round(renderCssHeight)}px`;
 
     const ctx = canvas.getContext('2d');
     ctx.fillStyle = '#ffffff';
@@ -197,8 +205,8 @@
     const fullWidth = canvas.width;
     const fullHeight = canvas.height;
     let crop = { x: 0, y: 0, w: 1, h: 1 };
-    let cssWidth = Math.round(targetCssWidth);
-    let cssHeight = Math.round(baseViewport.height * cssScale);
+    let cssWidth = Math.round(renderCssWidth);
+    let cssHeight = Math.round(renderCssHeight);
 
     if (cropWhitespace) {
       try {
