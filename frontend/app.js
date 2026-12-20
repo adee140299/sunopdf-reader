@@ -882,6 +882,12 @@
     const word = cleanLookupWord(rawWord);
     if (!word) return;
 
+    // Pause active reading immediately when the meaning modal opens
+    const ttsState = window.SunoTTS.getState();
+    if (ttsState.isPlaying && !ttsState.isPaused) {
+      window.SunoTTS.pause();
+    }
+
     // Gentle haptic pulse on mobile long-press
     if (navigator.vibrate) {
       try { navigator.vibrate(18); } catch (e) {}
