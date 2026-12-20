@@ -105,9 +105,10 @@
     return ans || words[0];
   }
 
-  const FIRST_CHUNK_CHARS = 190;   // ~1-2 lines -> instant ~1.5s start when tapping Play!
-  const NEXT_CHUNK_CHARS = 2600;   // ~3-4 min continuous MP3 -> keeps Android & iPhone lock-screen playing unbroken!
-  const PREFETCH_NEXT_PAGE_CHARS = 2600; // Full next-page continuous MP3 ready BEFORE page ends!
+  const FIRST_CHUNK_CHARS = 180;   // ~1-2 lines -> instant ~1.5s start!
+  const BRIDGE_CHUNK_CHARS = 620;  // ~25-35s Hindi audio -> ALWAYS ready before Chunk 1 ends (prevents mid-read freeze!)
+  const NEXT_CHUNK_CHARS = 1100;   // ~50-70s continuous smooth MP3 -> safe for lock screen AND fast enough on Render!
+  const PREFETCH_NEXT_PAGE_CHARS = 700; // Always finishes downloading before current page ends!
 
   function buildPageCacheKey(sentences, settings) {
     const joined = (sentences || []).join('||');
@@ -157,7 +158,9 @@
     if (pageAudioCache.has(key)) return Promise.resolve(pageAudioCache.get(key));
     if (pageAudioInFlight.has(key)) return pageAudioInFlight.get(key);
 
+    // Try once, with 1 gentle automatic retry on transient mobile/Render network glitch
     const promise = fetchTimedNaturalAudio(chunk.segs, settings)
+      .catch(() => new Promise((r) => setTimeout(r, 350)).then(() => fetchTimedNaturalAudio(chunk.segs, settings)))
       .then((res) => {
         lastBackendOkAt = Date.now();
         storePageAudioCache(key, res);
@@ -557,8 +560,10 @@
     };
 
     // Precompute next chunk NOW so `onended` can swap SYNCHRONOUSLY with ZERO async wait!
+    // Use medium BRIDGE chunk right after first chunk so Hindi NEVER freezes waiting on Render!
+    const nextMaxChars = chunk.isFirstChunk ? BRIDGE_CHUNK_CHARS : NEXT_CHUNK_CHARS;
     const nextChunkObj = chunk.nextIdx < currentSentences.length
-      ? takeChunkFrom(currentSentences, chunk.nextIdx, 0, NEXT_CHUNK_CHARS)
+      ? takeChunkFrom(currentSentences, chunk.nextIdx, 0, nextMaxChars)
       : null;
     const nextChunkKey = nextChunkObj ? buildPageCacheKey(nextChunkObj.segs, settings) : null;
 
@@ -614,11 +619,17 @@
         });
     }
 
-    // Immediately prefetch the FULL next chunk (2600 chars = ~3+ min unbroken lock-screen MP3!)
+    // Double-prefetch: queue NEXT chunk immediately AND the chunk after that so Hindi NEVER stalls!
     if (nextChunkObj) {
       prefetchChunk(nextChunkObj, settings);
+      if (nextChunkObj.nextIdx < currentSentences.length) {
+        const afterNextObj = takeChunkFrom(currentSentences, nextChunkObj.nextIdx, 0, NEXT_CHUNK_CHARS);
+        setTimeout(() => {
+          if (isPlaying && myToken === chunkSessionToken) prefetchChunk(afterNextObj, settings);
+        }, 450);
+      }
     }
-    // Prefetch Page N+1's full continuous MP3 as soon as we're on the last chunk of this page
+    // Prefetch Page N+1 early as soon as current chunk reaches within last 2 chunks of the page
     if ((!nextChunkObj || nextChunkObj.nextIdx >= currentSentences.length) && typeof callbacks.onPlaybackReady === 'function') {
       callbacks.onPlaybackReady();
     }
@@ -639,6 +650,7 @@
 
     const chunkSize = isFirstChunk ? FIRST_CHUNK_CHARS : NEXT_CHUNK_CHARS;
     const chunk = takeChunkFrom(currentSentences, startIdx, startWordIdx, chunkSize);
+    chunk.isFirstChunk = isFirstChunk;
     if (!chunk.segs.length || chunk.segs.every((s) => !s.trim())) {
       handlePageComplete();
       return;

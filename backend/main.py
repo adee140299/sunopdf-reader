@@ -116,6 +116,24 @@ def speed_to_edge_rate(speed: float) -> str:
 
 def clean_text(text: str) -> str:
     text = re.sub(r"\s+", " ", (text or "").strip())
+    if not text:
+        return ""
+    if DEVANAGARI_RE.search(text):
+        # Fix common OCR/PDF Devanagari glitches before speech synthesis
+        text = re.sub(r"\s+([\u0900-\u0903\u093A-\u094F\u0951-\u0957\u0962-\u0963])", r"\1", text)
+        text = re.sub(r"\u094D\s+", "\u094D", text)
+        text = re.sub(r"([\u0900-\u097F])\s*\|", r"\1।", text)
+        text = re.sub(r"\|(?=\s|$)", "।", text)
+        # Natural spoken Hindi abbreviations
+        text = re.sub(r"\bडॉ\.\s*", "डॉक्टर ", text)
+        text = re.sub(r"\bप्रो\.\s*", "प्रोफेसर ", text)
+        text = re.sub(r"\bस्व\.\s*", "स्वर्गीय ", text)
+        text = re.sub(r"\bक्र\.\s*", "क्रमांक ", text)
+        # Clean noisy OCR double punctuation / stray dashes
+        text = re.sub(r"\s*--+\s*", " — ", text)
+        text = re.sub(r"([।?!,])\s*\1+", r"\1", text)
+        text = re.sub(r"\s+([।?!,])", r"\1", text)
+        text = re.sub(r"\s+", " ", text).strip()
     return text
 
 
@@ -199,27 +217,38 @@ def _norm_token(s: str) -> str:
 async def synthesize_run_with_boundaries(
     text: str, voice: str, rate: str, pitch: str = "+0Hz", include_words: bool = True
 ) -> tuple[bytes, list[dict]]:
-    """Synthesize text and collect WordBoundary (or SentenceBoundary) timings in seconds."""
+    """Synthesize text with 1 automatic retry on transient edge-tts hiccups (prevents Hindi freezes!)."""
     boundary_mode = "WordBoundary" if include_words else "SentenceBoundary"
-    communicate = edge_tts.Communicate(
-        text=text, voice=voice, rate=rate, pitch=pitch, boundary=boundary_mode
-    )
-    chunks: list[bytes] = []
-    boundaries: list[dict] = []
-    async for chunk in communicate.stream():
-        ctype = chunk.get("type")
-        if ctype == "audio":
-            chunks.append(chunk["data"])
-        elif ctype in ("WordBoundary", "SentenceBoundary"):
-            start = chunk.get("offset", 0) / 10_000_000
-            dur = chunk.get("duration", 0) / 10_000_000
-            boundaries.append({
-                "type": ctype,
-                "start": start,
-                "end": start + dur,
-                "text": chunk.get("text", ""),
-            })
-    return b"".join(chunks), boundaries
+    last_exc = None
+    for attempt in range(2):
+        try:
+            communicate = edge_tts.Communicate(
+                text=text, voice=voice, rate=rate, pitch=pitch, boundary=boundary_mode
+            )
+            chunks: list[bytes] = []
+            boundaries: list[dict] = []
+            async for chunk in communicate.stream():
+                ctype = chunk.get("type")
+                if ctype == "audio":
+                    chunks.append(chunk["data"])
+                elif ctype in ("WordBoundary", "SentenceBoundary"):
+                    start = chunk.get("offset", 0) / 10_000_000
+                    dur = chunk.get("duration", 0) / 10_000_000
+                    boundaries.append({
+                        "type": ctype,
+                        "start": start,
+                        "end": start + dur,
+                        "text": chunk.get("text", ""),
+                    })
+            audio_bytes = b"".join(chunks)
+            if audio_bytes:
+                return audio_bytes, boundaries
+            last_exc = RuntimeError("Empty audio stream from TTS")
+        except Exception as exc:
+            last_exc = exc
+        if attempt == 0:
+            await asyncio.sleep(0.25)
+    raise last_exc or RuntimeError("TTS synthesis failed")
 
 
 def map_word_boundaries_to_segments_and_words(
