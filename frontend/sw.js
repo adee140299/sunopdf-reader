@@ -2,7 +2,7 @@
  * SunoPDF Service Worker — Network-First for app files, offline fallback for shell.
  * Never caches TTS MP3 streams blindly so audio stays fresh and low-memory.
  */
-const CACHE_NAME = 'sunopdf-v2.2';
+const CACHE_NAME = 'sunopdf-v2.3';
 const APP_SHELL = [
   './',
   './index.html',

@@ -40,6 +40,36 @@
   const pageAudioInFlight = new Map(); // cacheKey -> Promise
   let lastBackendOkAt = 0;
   let chunkSessionToken = 0;
+  let syncRafId = null;
+  let activeTickFn = null;
+
+  function stopSyncLoop() {
+    if (syncRafId !== null) {
+      cancelAnimationFrame(syncRafId);
+      syncRafId = null;
+    }
+  }
+
+  /**
+   * Binary-search active word at `t` seconds — O(log n), instant at 60fps!
+   */
+  function findActiveWordFast(currentTime, words) {
+    if (!words || !words.length) return null;
+    let lo = 0;
+    let hi = words.length - 1;
+    let ans = null;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      const w = words[mid];
+      if (currentTime >= w.start) {
+        ans = w;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    return ans || words[0];
+  }
 
   const FIRST_CHUNK_CHARS = 185;   // ~1-2 lines -> plays in ~1.5s instead of 20-40s!
   const NEXT_CHUNK_CHARS = 420;    // smooth background-prefetched continuous blocks
@@ -441,10 +471,20 @@
       audioEl.src = activeObjectUrl;
       audioEl.playbackRate = 1.0;
 
-      audioEl.ontimeupdate = () => {
-        if (!isPlaying || audioEl.paused || myToken !== chunkSessionToken) return;
+      // Clear lazy throttled ontimeupdate (mobile fires it only every 250-500ms -> lag!)
+      audioEl.ontimeupdate = null;
+      stopSyncLoop();
+
+      // 60fps zero-lag highlight loop synced directly to audioEl.currentTime + 60ms audio-pipeline lead
+      const AUDIO_LEAD_SEC = 0.06;
+      const tickHighlight = () => {
+        if (!isPlaying || audioEl.paused || myToken !== chunkSessionToken) {
+          syncRafId = null;
+          return;
+        }
+        const tNow = (audioEl.currentTime || 0) + AUDIO_LEAD_SEC;
         const activeW = wordTimings && wordTimings.length
-          ? findActiveWordByTime(audioEl.currentTime, wordTimings)
+          ? findActiveWordFast(tNow, wordTimings)
           : null;
 
         if (activeW) {
@@ -458,17 +498,19 @@
           }
         } else {
           const nextIdx = timings && timings.length
-            ? findActiveSegmentByTime(audioEl.currentTime, timings, startIdx)
-            : estimateSentenceIndex(audioEl.currentTime, audioEl.duration, chunk.segs, 0) + startIdx;
+            ? findActiveSegmentByTime(tNow, timings, startIdx)
+            : estimateSentenceIndex(tNow, audioEl.duration, chunk.segs, 0) + startIdx;
           if (nextIdx !== currentIndex) {
             currentIndex = nextIdx;
             currentWordIndex = 0;
             callbacks.onSentenceChange(currentIndex);
           }
         }
+        syncRafId = requestAnimationFrame(tickHighlight);
       };
 
       audioEl.onended = () => {
+        stopSyncLoop();
         if (!isPlaying || myToken !== chunkSessionToken) return;
         if (chunk.nextIdx < currentSentences.length) {
           // Immediately play next already-prefetched chunk with 0ms silence!
@@ -479,12 +521,15 @@
       };
 
       audioEl.onerror = () => {
+        stopSyncLoop();
         if (!isPlaying || myToken !== chunkSessionToken) return;
         callbacks.onError('Audio playback error. Try switching to Device Voice.');
         stop();
       };
 
       await audioEl.play();
+      activeTickFn = tickHighlight;
+      syncRafId = requestAnimationFrame(tickHighlight);
       callbacks.onStatus('Playing Natural Voice • Safe to lock screen 🔒');
       updateMediaSessionMetadata();
       emitState();
@@ -713,6 +758,7 @@
   function pause() {
     if (!isPlaying || isPaused) return;
     isPaused = true;
+    stopSyncLoop();
     if (currentEngineActive === 'natural') {
       audioEl.pause();
     } else if ('speechSynthesis' in window) {
@@ -730,9 +776,15 @@
 
     if (currentEngineActive === 'natural') {
       if (audioEl.src) {
-        audioEl.play().catch(() => {
-          play(currentSentences, currentIndex, currentMeta);
-        });
+        audioEl.play()
+          .then(() => {
+            if (activeTickFn && !syncRafId) {
+              syncRafId = requestAnimationFrame(activeTickFn);
+            }
+          })
+          .catch(() => {
+            play(currentSentences, currentIndex, currentMeta);
+          });
       } else {
         play(currentSentences, currentIndex, currentMeta);
       }
@@ -756,6 +808,8 @@
 
   function stop(silent = false) {
     chunkSessionToken += 1;
+    stopSyncLoop();
+    activeTickFn = null;
     isPlaying = false;
     isPaused = false;
     if (currentAbortController) {

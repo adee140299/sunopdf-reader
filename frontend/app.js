@@ -102,12 +102,16 @@
   }
 
   function setFocusMode(enabled) {
+    const prev = state.focusMode;
     state.focusMode = Boolean(enabled);
     document.body.classList.toggle('focus-mode', state.focusMode);
     const icon = $('focusToggleIcon');
     const label = $('focusToggleLabel');
     if (icon) icon.textContent = state.focusMode ? '⌃' : '⛶';
     if (label) label.textContent = state.focusMode ? 'Controls' : 'Full PDF';
+    if (prev !== state.focusMode && state.activePdf && state.view === 'reader') {
+      requestAnimationFrame(() => scrollToPage(state.currentPage, 'auto'));
+    }
   }
 
   function scheduleAutoHideControls() {
@@ -129,6 +133,7 @@
 
   function updateFocusFabVisibility() {
     const show = state.view === 'reader' && Boolean(state.activePdf);
+    document.body.classList.toggle('reader-is-active', show);
     $('focusToggleFab').classList.toggle('visible', show);
     if (!show) {
       clearAutoHideTimer();
@@ -385,6 +390,9 @@
     state.pagesData.clear();
     state.renderedPages.clear();
     state.activeWordIndex = 0;
+    lastWordPdfEl = null;
+    lastWordTxtEl = null;
+    lastLineTxtEl = null;
   }
 
   async function openPdfItem(item) {
@@ -877,29 +885,40 @@
     }
   }
 
+  let lastWordPdfEl = null;
+  let lastWordTxtEl = null;
+  let lastLineTxtEl = null;
+
   function highlightSentence(idx, scroll = true) {
     const p = state.currentPage;
     state.activeSentenceIndex = idx;
 
-    // Clear old active lines across all pages and mark current line on active page
-    document.querySelectorAll('.sentence.active').forEach((el) => el.classList.remove('active'));
-    document.querySelectorAll('.pdf-line-box.active').forEach((el) => el.classList.remove('active'));
+    // On mobile full-screen single-page mode, do NOT yank the page around on every line
+    const isMobilePdfFocus =
+      window.innerWidth <= 768 &&
+      state.focusMode &&
+      $('pdfCanvasWrapper').style.display !== 'none';
+
+    if (lastLineTxtEl) {
+      lastLineTxtEl.classList.remove('active');
+      lastLineTxtEl = null;
+    }
 
     const textEl = document.querySelector(`.sentence[data-page="${p}"][data-idx="${idx}"]`);
     if (textEl) {
       textEl.classList.add('active');
-      if (scroll && $('readerTextContainer').style.display !== 'none') {
+      lastLineTxtEl = textEl;
+      if (scroll && !isMobilePdfFocus && $('readerTextContainer').style.display !== 'none') {
         textEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
       }
     }
 
-    const pdfLines = document.querySelectorAll(`.pdf-line-box[data-page="${p}"][data-idx="${idx}"]`);
-    pdfLines.forEach((el, i) => {
-      el.classList.add('active');
-      if (i === 0 && scroll && $('pdfCanvasWrapper').style.display !== 'none') {
-        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    if (scroll && !isMobilePdfFocus && $('pdfCanvasWrapper').style.display !== 'none') {
+      const pdfLine = document.querySelector(`.pdf-line-box[data-page="${p}"][data-idx="${idx}"]`);
+      if (pdfLine) {
+        pdfLine.scrollIntoView({ behavior: 'smooth', block: 'center' });
       }
-    });
+    }
 
     if (state.activePdf) {
       window.SunoStorage.saveProgress(state.activePdf.id, {
@@ -912,17 +931,27 @@
 
   function highlightWord(pageNum, lineIdx, wordIdx) {
     state.activeWordIndex = wordIdx;
-    document.querySelectorAll('.pdf-word-box.active').forEach((el) => el.classList.remove('active'));
-    document.querySelectorAll('.word-span.active').forEach((el) => el.classList.remove('active'));
+
+    // O(1) instant swap — zero querySelectorAll lag on mobile!
+    if (lastWordPdfEl) {
+      lastWordPdfEl.classList.remove('active');
+      lastWordPdfEl = null;
+    }
+    if (lastWordTxtEl) {
+      lastWordTxtEl.classList.remove('active');
+      lastWordTxtEl = null;
+    }
 
     const wPdf = document.querySelector(`.pdf-word-box[data-page="${pageNum}"][data-idx="${lineIdx}"][data-widx="${wordIdx}"]`);
     if (wPdf) {
       wPdf.classList.add('active');
+      lastWordPdfEl = wPdf;
     }
 
     const wTxt = document.querySelector(`.word-span[data-page="${pageNum}"][data-idx="${lineIdx}"][data-widx="${wordIdx}"]`);
     if (wTxt) {
       wTxt.classList.add('active');
+      lastWordTxtEl = wTxt;
     }
   }
 
