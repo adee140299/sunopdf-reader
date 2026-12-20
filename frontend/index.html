@@ -17,7 +17,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+Devanagari:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css?v=2.1" />
+  <link rel="stylesheet" href="./styles.css?v=2.2" />
 </head>
 <body>
   <!-- Top Header -->
@@ -251,6 +251,20 @@
             Automatically skips junk headers/footers like <code>2 www.hindustanbooks.com</code>, standalone page numbers, dividers, and image-only pages!
           </div>
         </div>
+
+        <div class="field">
+          <label for="settingAutoHideSec">Auto-Hide Controls Timer (Full PDF Mode)</label>
+          <select id="settingAutoHideSec" class="select">
+            <option value="0">Off — Always show controls</option>
+            <option value="3">3 seconds (Fast)</option>
+            <option value="5">5 seconds (Recommended)</option>
+            <option value="8">8 seconds</option>
+            <option value="15">15 seconds</option>
+          </select>
+          <div class="hint">
+            Audio chalte waqt itne seconds baad header &amp; player apne aap hide ho jayenge taaki sirf PDF + highlight dikhe! Toggle button se kabhi bhi wapas la sakte hain.
+          </div>
+        </div>
       </div>
 
       <!-- Free Natural Voice Backend -->
@@ -336,6 +350,12 @@
       </div>
     </div>
   </div>
+
+  <!-- Floating Toggle Button for Full-PDF Focus Mode -->
+  <button type="button" class="focus-toggle-fab" id="focusToggleFab" title="Hide / Show Controls">
+    <span id="focusToggleIcon">⛶</span>
+    <span id="focusToggleLabel">Full PDF</span>
+  </button>
 
   <!-- Bottom Navigation -->
   <nav class="bottom-nav">
@@ -465,10 +485,10 @@
   <!-- PDF.js & Tesseract.js OCR (Free CDN builds for Android & iOS Safari) -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
-  <script src="./config.js?v=2.1"></script>
-  <script src="./storage.js?v=2.1"></script>
-  <script src="./pdf-engine.js?v=2.1"></script>
-  <script src="./tts.js?v=2.1"></script>
-  <script src="./app.js?v=2.1"></script>
+  <script src="./config.js?v=2.2"></script>
+  <script src="./storage.js?v=2.2"></script>
+  <script src="./pdf-engine.js?v=2.2"></script>
+  <script src="./tts.js?v=2.2"></script>
+  <script src="./app.js?v=2.2"></script>
 </body>
 </html>

@@ -48,6 +48,8 @@
     isOcrRunning: false,
     isScannedBook: false,
     batchScanToken: 0,
+    focusMode: false,
+    autoHideTimer: null,
     renderObserver: null,
     scrollSpyObserver: null,
     textObserver: null
@@ -91,6 +93,49 @@
     $('themeToggleBtn').textContent = theme === 'light' ? '☀️' : '🌙';
   }
 
+  /* ---- Focus / Full-PDF Mode & Auto-Hide Timer ---- */
+  function clearAutoHideTimer() {
+    if (state.autoHideTimer) {
+      clearTimeout(state.autoHideTimer);
+      state.autoHideTimer = null;
+    }
+  }
+
+  function setFocusMode(enabled) {
+    state.focusMode = Boolean(enabled);
+    document.body.classList.toggle('focus-mode', state.focusMode);
+    const icon = $('focusToggleIcon');
+    const label = $('focusToggleLabel');
+    if (icon) icon.textContent = state.focusMode ? '⌃' : '⛶';
+    if (label) label.textContent = state.focusMode ? 'Controls' : 'Full PDF';
+  }
+
+  function scheduleAutoHideControls() {
+    clearAutoHideTimer();
+    const sec = Number(window.SunoConfig.getSettings().autoHideControlsSec);
+    if (!sec || sec <= 0) return;
+    if (state.view !== 'reader' || !state.activePdf) return;
+    const ttsState = window.SunoTTS.getState();
+    if (!ttsState.isPlaying || ttsState.isPaused) return;
+    if (state.focusMode) return;
+
+    state.autoHideTimer = setTimeout(() => {
+      const nowState = window.SunoTTS.getState();
+      if (state.view === 'reader' && state.activePdf && nowState.isPlaying && !nowState.isPaused) {
+        setFocusMode(true);
+      }
+    }, sec * 1000);
+  }
+
+  function updateFocusFabVisibility() {
+    const show = state.view === 'reader' && Boolean(state.activePdf);
+    $('focusToggleFab').classList.toggle('visible', show);
+    if (!show) {
+      clearAutoHideTimer();
+      setFocusMode(false);
+    }
+  }
+
   /* ---- Navigation ---- */
   function switchView(viewName) {
     state.view = viewName;
@@ -104,9 +149,12 @@
     const showPlayer = viewName === 'reader' && Boolean(state.activePdf);
     $('playerBar').classList.toggle('visible', showPlayer);
     $('mainContent').classList.toggle('with-player', showPlayer);
+    updateFocusFabVisibility();
 
     if (viewName === 'library') {
       refreshLibrary();
+    } else if (viewName === 'reader') {
+      scheduleAutoHideControls();
     }
   }
 
@@ -1045,6 +1093,12 @@
         } else {
           $('sleepTimerBtn').textContent = '⏱ Off';
         }
+        if (isPlaying && !isPaused) {
+          scheduleAutoHideControls();
+        } else {
+          clearAutoHideTimer();
+          if (state.focusMode && !isPlaying) setFocusMode(false);
+        }
       },
       onPageEnded: async () => {
         const settings = window.SunoConfig.getSettings();
@@ -1108,6 +1162,7 @@
     $('settingAutoNext').value = String(s.autoNextPage);
     $('settingOcrLang').value = s.ocrLang || 'eng+hin';
     $('settingSmartFilter').value = String(s.smartFilter !== false);
+    $('settingAutoHideSec').value = String(s.autoHideControlsSec !== undefined ? s.autoHideControlsSec : 5);
     $('settingBackendUrl').value = s.ttsBackendUrl;
     $('settingSupabaseUrl').value = s.supabaseUrl;
     $('settingSupabaseKey').value = s.supabaseAnonKey;
@@ -1449,9 +1504,11 @@
         autoNextPage: $('settingAutoNext').value === 'true',
         ocrLang: $('settingOcrLang').value || 'eng+hin',
         smartFilter: nextSmartFilter,
+        autoHideControlsSec: Number($('settingAutoHideSec').value) || 0,
         ttsBackendUrl: $('settingBackendUrl').value
       });
       syncPlayerControls();
+      scheduleAutoHideControls();
 
       // Reload overlays immediately if user toggled Smart Skip while a PDF is open
       if (prevSmartFilter !== nextSmartFilter && state.activePdf && !state.activePdf.isDemo) {
@@ -1471,7 +1528,7 @@
     [
       'settingVoiceEngine', 'settingNaturalMode', 'settingVoiceMode',
       'settingHiVoice', 'settingEnVoice', 'settingSpeed', 'settingAutoNext',
-      'settingOcrLang', 'settingSmartFilter'
+      'settingOcrLang', 'settingSmartFilter', 'settingAutoHideSec'
     ].forEach((id) => {
       $(id).addEventListener('change', saveVoiceAndBackend);
     });
@@ -1531,6 +1588,27 @@
 
     $('installAppBtn').addEventListener('click', triggerInstall);
     $('settingsInstallBtn').addEventListener('click', triggerInstall);
+
+    // Floating Focus / Full-PDF Toggle Button
+    $('focusToggleFab').addEventListener('click', () => {
+      const next = !state.focusMode;
+      setFocusMode(next);
+      if (!next) {
+        scheduleAutoHideControls();
+      } else {
+        clearAutoHideTimer();
+      }
+    });
+
+    // Reset auto-hide countdown when user interacts with player or header
+    ['pointerdown', 'touchstart', 'click'].forEach((evName) => {
+      $('playerBar').addEventListener(evName, () => {
+        if (!state.focusMode) scheduleAutoHideControls();
+      }, { passive: true });
+      document.querySelector('.app-header').addEventListener(evName, () => {
+        if (!state.focusMode) scheduleAutoHideControls();
+      }, { passive: true });
+    });
   }
 
   /* ---- Init ---- */

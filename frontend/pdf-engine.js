@@ -132,6 +132,28 @@
     };
   }
 
+  function charVisualWeight(ch) {
+    if (/[iljtfr.,;:'"`!|()[\]{}]/.test(ch)) return 0.52;
+    if (/[mwMW@%]/.test(ch)) return 1.42;
+    if (/[A-Z]/.test(ch)) return 1.15;
+    if (ch === ' ') return 0.48;
+    return 0.95;
+  }
+
+  function proportionalOffset(str, startIdx, endIdx) {
+    let total = 0;
+    let before = 0;
+    let span = 0;
+    for (let i = 0; i < str.length; i++) {
+      const w = charVisualWeight(str[i]);
+      total += w;
+      if (i < startIdx) before += w;
+      else if (i < endIdx) span += w;
+    }
+    if (total <= 0) return { relStart: 0, relLen: 1 };
+    return { relStart: before / total, relLen: span / total };
+  }
+
   /**
    * Detect median normal font height across boxes so giant drop-caps (e.g., big NCERT "अ")
    * NEVER stretch the highlight box of the whole line!
@@ -380,6 +402,7 @@
           charRanges.push({
             start: startOffset,
             end: startOffset + it.str.length,
+            str: it.str,
             x: it.x,
             w: itemWidth,
             len: itemLen,
@@ -419,13 +442,14 @@
           if (idxInRaw >= 0 && charRanges.length) {
             const hit = charRanges.find((r) => idxInRaw >= r.start && idxInRaw < r.end);
             if (hit) {
-              const relStart = (idxInRaw - hit.start) / hit.len;
-              const relLen = Math.min(hit.len - (idxInRaw - hit.start), tok.length) / hit.len;
+              const localStart = Math.max(0, idxInRaw - hit.start);
+              const localEnd = Math.min(hit.str.length, localStart + tok.length);
+              const { relStart, relLen } = proportionalOffset(hit.str, localStart, localEnd);
               const startPx = hit.x + hit.w * relStart;
               const endPx = Math.min(maxX, startPx + Math.max(4, hit.w * relLen));
-              wxPct = Math.max(0, ((startPx - 1) / vpW) * 100);
-              wwPct = Math.min(100 - wxPct, ((endPx - startPx + 2) / vpW) * 100);
-              const ownH = Math.min(hit.height * 1.12, medianH * 1.45);
+              wxPct = Math.max(0, ((startPx - 0.5) / vpW) * 100);
+              wwPct = Math.min(100 - wxPct, ((endPx - startPx + 1) / vpW) * 100);
+              const ownH = Math.min(hit.height * 1.1, medianH * 1.42);
               wyPct = Math.max(0, (hit.yTop / vpH) * 100);
               whPct = Math.min(100 - wyPct, (ownH / vpH) * 100);
             }

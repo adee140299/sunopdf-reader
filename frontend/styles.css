@@ -63,6 +63,7 @@ html, body {
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
   border-bottom: 1px solid var(--border);
+  transition: transform 0.28s ease, opacity 0.24s ease;
 }
 
 .brand {
@@ -759,6 +760,7 @@ html, body {
   padding: 10px 14px 12px;
   display: none;
   box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.25);
+  transition: transform 0.28s ease, opacity 0.24s ease;
 }
 
 .player-bar.visible {
@@ -947,6 +949,82 @@ html, body {
   justify-content: space-around;
   align-items: center;
   z-index: 50;
+  transition: transform 0.28s ease, opacity 0.24s ease;
+}
+
+/* Floating Toggle Button for Full-PDF Focus Mode */
+.focus-toggle-fab {
+  position: fixed;
+  right: 16px;
+  bottom: calc(var(--nav-h) + var(--player-h) + env(safe-area-inset-bottom) + 14px);
+  z-index: 65;
+  height: 40px;
+  padding: 0 13px;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  background: rgba(15, 23, 42, 0.78);
+  color: #f8fafc;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.32);
+  font-family: inherit;
+  font-size: 0.76rem;
+  font-weight: 600;
+  display: none;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  transition: bottom 0.28s ease, opacity 0.24s ease, transform 0.14s ease, background 0.15s ease;
+}
+
+.focus-toggle-fab:active {
+  transform: scale(0.94);
+}
+
+.focus-toggle-fab.visible {
+  display: inline-flex;
+}
+
+body.theme-light .focus-toggle-fab {
+  background: rgba(255, 255, 255, 0.88);
+  color: #0f172a;
+  border-color: rgba(15, 23, 42, 0.18);
+}
+
+/* Full-PDF Focus Mode: Hide header, player & bottom nav so ONLY PDF + highlight remain */
+body.focus-mode .app-header {
+  transform: translateY(-120%);
+  opacity: 0;
+  pointer-events: none;
+}
+
+body.focus-mode .player-bar,
+body.focus-mode .bottom-nav {
+  transform: translateY(150%);
+  opacity: 0;
+  pointer-events: none;
+}
+
+body.focus-mode .reader-header,
+body.focus-mode .reader-page-controls,
+body.focus-mode .reader-toolbar-row {
+  display: none !important;
+}
+
+body.focus-mode .main-content,
+body.focus-mode .main-content.with-player {
+  padding-top: max(10px, env(safe-area-inset-top));
+  padding-bottom: max(28px, env(safe-area-inset-bottom));
+  margin-top: -54px;
+}
+
+body.focus-mode .focus-toggle-fab {
+  bottom: max(18px, calc(env(safe-area-inset-bottom) + 14px));
+  opacity: 0.68;
+}
+
+body.focus-mode .focus-toggle-fab:hover {
+  opacity: 1;
 }
 
 .nav-item {
