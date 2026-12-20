@@ -17,7 +17,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+Devanagari:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css?v=2.14" />
+  <link rel="stylesheet" href="./styles.css?v=2.15" />
 </head>
 <body>
   <!-- Top Header -->
@@ -536,15 +536,65 @@
     </div>
   </div>
 
+  <!-- Floating Meaning button when user selects text -->
+  <button type="button" class="selection-meaning-fab" id="selectionMeaningFab" aria-label="Show Hindi and English meaning">
+    📖 Meaning
+  </button>
+
+  <!-- Word Dictionary Modal (Hindi & English Meaning) -->
+  <div class="modal-backdrop" id="dictionaryModal">
+    <div class="modal-sheet dict-sheet">
+      <div class="modal-header">
+        <div style="min-width:0; flex:1;">
+          <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+            <h3 id="dictWordTitle" style="margin:0; font-size:1.25rem;">Word</h3>
+            <span class="dict-pos-badge" id="dictPosBadge" style="display:none;">noun</span>
+          </div>
+          <div class="dict-phonetic" id="dictPhonetic"></div>
+        </div>
+        <div style="display:flex; gap:8px;">
+          <button type="button" class="icon-btn" id="dictSpeakBtn" title="Pronounce word">🔊</button>
+          <button type="button" class="icon-btn" data-close="dictionaryModal">✕</button>
+        </div>
+      </div>
+
+      <div id="dictLoading" class="dict-loading" style="display:none;">
+        Finding Hindi &amp; English meaning...
+      </div>
+
+      <div id="dictContent">
+        <div class="dict-card dict-hindi">
+          <div class="dict-card-label">हिन्दी अर्थ (Hindi Meaning)</div>
+          <div class="dict-card-value" id="dictHindiMeaning">—</div>
+        </div>
+
+        <div class="dict-card">
+          <div class="dict-card-label">English Meaning</div>
+          <div class="dict-card-value" id="dictEnglishMeaning">—</div>
+          <div class="dict-example" id="dictExample" style="display:none;"></div>
+          <div class="dict-synonyms" id="dictSynonyms"></div>
+        </div>
+      </div>
+
+      <div class="dict-actions">
+        <button type="button" class="btn primary" id="dictReadFromHereBtn" style="flex:1; display:none;">▶ Read from here</button>
+        <button type="button" class="btn" data-close="dictionaryModal">Close</button>
+      </div>
+      <div class="hint" style="text-align:center; margin-top:10px;">
+        Tip: Mobile par word ko <strong>hold (long-press)</strong> karein • Laptop par <strong>right-click / Shift+click</strong> karein!
+      </div>
+    </div>
+  </div>
+
   <div class="toast-container" id="toastContainer"></div>
 
   <!-- PDF.js & Tesseract.js OCR (Free CDN builds for Android & iOS Safari) -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
-  <script src="./config.js?v=2.14"></script>
-  <script src="./storage.js?v=2.14"></script>
-  <script src="./pdf-engine.js?v=2.14"></script>
-  <script src="./tts.js?v=2.14"></script>
-  <script src="./app.js?v=2.14"></script>
+  <script src="./config.js?v=2.15"></script>
+  <script src="./storage.js?v=2.15"></script>
+  <script src="./pdf-engine.js?v=2.15"></script>
+  <script src="./tts.js?v=2.15"></script>
+  <script src="./app.js?v=2.15"></script>
 </body>
 </html>

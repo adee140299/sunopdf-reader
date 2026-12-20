@@ -13,7 +13,9 @@ import os
 import re
 from collections import OrderedDict
 from typing import AsyncGenerator, Optional
+from urllib.parse import quote
 
+import aiohttp
 import edge_tts
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
@@ -359,6 +361,185 @@ def map_boundaries_to_segments(
             "end": round(base_offset + e, 3),
         })
     return timings
+
+
+# Small LRU cache for word dictionary lookups (free Hindi + English meanings)
+_dict_cache: OrderedDict[str, dict] = OrderedDict()
+MAX_DICT_CACHE_ITEMS = 300
+
+
+def _clean_lookup_word(raw: str) -> str:
+    s = re.sub(r"\s+", " ", (raw or "").strip())
+    # Strip surrounding quotes/punctuation while keeping Devanagari matras intact
+    s = re.sub(r"^[\"'“”‘’()[\]{},.;:!?।—–\-]+|[\"'“”‘’()[\]{},.;:!?।—–\-]+$", "", s)
+    return s.strip()[:80]
+
+
+async def _fetch_translate(session: aiohttp.ClientSession, text: str, sl: str, tl: str) -> str:
+    """Translate using free public endpoints with fallback (no API key required)."""
+    # 1. Google public gtx translate endpoint (very fast & accurate for single Hindi/English words)
+    try:
+        url = (
+            f"https://translate.googleapis.com/translate_a/single"
+            f"?client=gtx&sl={sl}&tl={tl}&dt=t&dt=bd&q={quote(text)}"
+        )
+        async with session.get(url, timeout=aiohttp.ClientTimeout(total=6)) as resp:
+            if resp.status == 200:
+                data = await resp.json(content_type=None)
+                if isinstance(data, list) and data and isinstance(data[0], list):
+                    primary = "".join(part[0] for part in data[0] if part and part[0]).strip()
+                    extras = []
+                    # Grab up to 3 concise dictionary glosses if available
+                    if len(data) > 1 and isinstance(data[1], list):
+                        for group in data[1][:2]:
+                            if isinstance(group, list) and len(group) > 1 and isinstance(group[1], list):
+                                for term in group[1][:3]:
+                                    if isinstance(term, str) and term.strip() and term.strip() not in extras and term.strip().lower() != primary.lower():
+                                        extras.append(term.strip())
+                    if primary:
+                        out = ", ".join([primary] + extras[:2]) if extras else primary
+                        return re.sub(r"[,;\s]+$", "", out).strip()
+    except Exception:
+        pass
+
+    # 2. Fallback: MyMemory free API
+    try:
+        url = f"https://api.mymemory.translated.net/get?q={quote(text)}&langpair={sl}|{tl}"
+        async with session.get(url, timeout=aiohttp.ClientTimeout(total=6)) as resp:
+            if resp.status == 200:
+                data = await resp.json(content_type=None)
+                translated = ((data or {}).get("responseData") or {}).get("translatedText") or ""
+                translated = translated.strip()
+                if translated and translated.lower() != text.lower():
+                    return translated
+    except Exception:
+        pass
+    return ""
+
+
+async def _fetch_english_definition(session: aiohttp.ClientSession, word: str) -> dict:
+    """Fetch rich English definition, phonetic, POS, example & synonyms from dictionaryapi.dev."""
+    lookup = word.lower().strip()
+    if not lookup or " " in lookup:
+        return {}
+    candidates = [lookup]
+    # Try simple singular fallback for plural words like "habits" -> "habit"
+    if len(lookup) > 4 and lookup.endswith("ies"):
+        candidates.append(lookup[:-3] + "y")
+    elif len(lookup) > 3 and lookup.endswith("es"):
+        candidates.append(lookup[:-2])
+    elif len(lookup) > 3 and lookup.endswith("s"):
+        candidates.append(lookup[:-1])
+
+    for cand in candidates:
+        try:
+            url = f"https://api.dictionaryapi.dev/api/v2/entries/en/{quote(cand)}"
+            async with session.get(url, timeout=aiohttp.ClientTimeout(total=6)) as resp:
+                if resp.status != 200:
+                    continue
+                data = await resp.json(content_type=None)
+                if not isinstance(data, list) or not data:
+                    continue
+                entry = data[0]
+                phonetic = entry.get("phonetic") or ""
+                if not phonetic:
+                    for p in entry.get("phonetics") or []:
+                        if isinstance(p, dict) and p.get("text"):
+                            phonetic = p["text"]
+                            break
+                meanings = entry.get("meanings") or []
+                pos = ""
+                definition = ""
+                example = ""
+                synonyms: list[str] = []
+                for m in meanings:
+                    if not isinstance(m, dict):
+                        continue
+                    defs = m.get("definitions") or []
+                    if defs and not definition:
+                        pos = m.get("partOfSpeech") or ""
+                        definition = defs[0].get("definition") or ""
+                        example = defs[0].get("example") or ""
+                    for s in (m.get("synonyms") or [])[:4]:
+                        if s not in synonyms:
+                            synonyms.append(s)
+                if definition:
+                    return {
+                        "phonetic": phonetic,
+                        "part_of_speech": pos,
+                        "english_meaning": definition,
+                        "example": example,
+                        "synonyms": synonyms[:4],
+                    }
+        except Exception:
+            continue
+    return {}
+
+
+@app.get("/define")
+async def define_word(word: str = Query(..., min_length=1, max_length=100)):
+    """Return BOTH Hindi & English meanings for any selected English or Hindi word/phrase."""
+    cleaned = _clean_lookup_word(word)
+    if not cleaned:
+        raise HTTPException(status_code=400, detail="Word is empty.")
+
+    cache_key = cleaned.lower()
+    if cache_key in _dict_cache:
+        _dict_cache.move_to_end(cache_key)
+        return JSONResponse(content=_dict_cache[cache_key])
+
+    is_hindi = bool(DEVANAGARI_RE.search(cleaned))
+    result = {
+        "word": cleaned,
+        "source_lang": "hi" if is_hindi else "en",
+        "hindi_meaning": "",
+        "english_meaning": "",
+        "part_of_speech": "",
+        "phonetic": "",
+        "example": "",
+        "synonyms": [],
+    }
+
+    async with aiohttp.ClientSession() as session:
+        if is_hindi:
+            # Hindi word -> English translation + English definition + Hindi synonyms
+            en_trans = await _fetch_translate(session, cleaned, "hi", "en")
+            if en_trans:
+                primary_en = en_trans.split(",")[0].strip()
+                en_def, hi_gloss = await asyncio.gather(
+                    _fetch_english_definition(session, primary_en),
+                    _fetch_translate(session, primary_en, "en", "hi"),
+                )
+                result["hindi_meaning"] = hi_gloss or cleaned
+                if en_def.get("english_meaning"):
+                    result["english_meaning"] = f"{en_trans} — {en_def['english_meaning']}"
+                    result["part_of_speech"] = en_def.get("part_of_speech", "")
+                    result["phonetic"] = en_def.get("phonetic", "")
+                    result["example"] = en_def.get("example", "")
+                    result["synonyms"] = en_def.get("synonyms", [])
+                else:
+                    result["english_meaning"] = en_trans
+            else:
+                result["hindi_meaning"] = cleaned
+        else:
+            # English word -> parallel Hindi meaning + rich English definition
+            hi_trans, en_def = await asyncio.gather(
+                _fetch_translate(session, cleaned, "en", "hi"),
+                _fetch_english_definition(session, cleaned),
+            )
+            result["hindi_meaning"] = hi_trans
+            result["english_meaning"] = en_def.get("english_meaning", "")
+            result["part_of_speech"] = en_def.get("part_of_speech", "")
+            result["phonetic"] = en_def.get("phonetic", "")
+            result["example"] = en_def.get("example", "")
+            result["synonyms"] = en_def.get("synonyms", [])
+
+    if result["hindi_meaning"] or result["english_meaning"]:
+        _dict_cache[cache_key] = result
+        while len(_dict_cache) > MAX_DICT_CACHE_ITEMS:
+            _dict_cache.popitem(last=False)
+
+    return JSONResponse(content=result)
 
 
 @app.get("/")

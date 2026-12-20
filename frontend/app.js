@@ -722,6 +722,272 @@
     }
   }
 
+  /* ---- Word Dictionary (Hindi & English Meaning) ---- */
+  let dictCurrentWord = '';
+  let dictCurrentLocation = null; // { pageNum, lineIdx, wordIdx }
+  let pendingSelectedText = '';
+
+  function cleanLookupWord(raw) {
+    return String(raw || '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .replace(/^["'“”‘’()[\]{},.;:!?।—–\-]+|["'“”‘’()[\]{},.;:!?।—–\-]+$/g, '')
+      .trim()
+      .slice(0, 80);
+  }
+
+  async function fetchDefinitionClientFallback(word) {
+    const isHindi = /[\u0900-\u097F]/.test(word);
+    const out = {
+      word,
+      source_lang: isHindi ? 'hi' : 'en',
+      hindi_meaning: isHindi ? word : '',
+      english_meaning: '',
+      part_of_speech: '',
+      phonetic: '',
+      example: '',
+      synonyms: []
+    };
+
+    const translatePair = async (q, sl, tl) => {
+      try {
+        const res = await fetch(
+          `https://api.mymemory.translated.net/get?q=${encodeURIComponent(q)}&langpair=${sl}|${tl}`
+        );
+        if (res.ok) {
+          const j = await res.json();
+          const t = (j && j.responseData && j.responseData.translatedText) || '';
+          if (t && t.toLowerCase() !== q.toLowerCase()) return t.trim();
+        }
+      } catch (e) {}
+      return '';
+    };
+
+    const fetchEnDef = async (w) => {
+      if (!w || w.includes(' ')) return null;
+      const base = w.toLowerCase();
+      const cands = [base];
+      if (base.length > 4 && base.endsWith('ies')) cands.push(base.slice(0, -3) + 'y');
+      else if (base.length > 3 && base.endsWith('es')) cands.push(base.slice(0, -2));
+      else if (base.length > 3 && base.endsWith('s')) cands.push(base.slice(0, -1));
+      for (const c of cands) {
+        try {
+          const r = await fetch(`https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(c)}`);
+          if (!r.ok) continue;
+          const data = await r.json();
+          if (Array.isArray(data) && data[0]) {
+            const m = (data[0].meanings || [])[0];
+            const d = m && m.definitions && m.definitions[0];
+            if (d) {
+              return {
+                phonetic: data[0].phonetic || '',
+                part_of_speech: m.partOfSpeech || '',
+                english_meaning: d.definition || '',
+                example: d.example || '',
+                synonyms: (m.synonyms || []).slice(0, 4)
+              };
+            }
+          }
+        } catch (e) {}
+      }
+      return null;
+    };
+
+    if (isHindi) {
+      const en = await translatePair(word, 'hi', 'en');
+      if (en) {
+        const primaryEn = en.split(',')[0].trim();
+        const [def, hiBack] = await Promise.all([fetchEnDef(primaryEn), translatePair(primaryEn, 'en', 'hi')]);
+        out.hindi_meaning = hiBack || word;
+        if (def && def.english_meaning) {
+          out.english_meaning = `${en} — ${def.english_meaning}`;
+          out.part_of_speech = def.part_of_speech;
+          out.phonetic = def.phonetic;
+          out.example = def.example;
+          out.synonyms = def.synonyms;
+        } else {
+          out.english_meaning = en;
+        }
+      }
+    } else {
+      const [hi, def] = await Promise.all([translatePair(word, 'en', 'hi'), fetchEnDef(word)]);
+      out.hindi_meaning = hi;
+      if (def) {
+        out.english_meaning = def.english_meaning;
+        out.part_of_speech = def.part_of_speech;
+        out.phonetic = def.phonetic;
+        out.example = def.example;
+        out.synonyms = def.synonyms;
+      }
+    }
+    return out;
+  }
+
+  async function lookupWordMeaning(word) {
+    const backendUrl = (window.SunoConfig.getSettings().ttsBackendUrl || '').replace(/\/+$/, '');
+    if (backendUrl) {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 6500);
+      try {
+        const res = await fetch(`${backendUrl}/define?word=${encodeURIComponent(word)}`, { signal: ctrl.signal });
+        clearTimeout(timer);
+        if (res.ok) {
+          const data = await res.json();
+          if (data && (data.hindi_meaning || data.english_meaning)) return data;
+        }
+      } catch (e) {
+        clearTimeout(timer);
+      }
+    }
+    return fetchDefinitionClientFallback(word);
+  }
+
+  async function openWordMeaning(rawWord, pageNum = null, lineIdx = null, wordIdx = null) {
+    const word = cleanLookupWord(rawWord);
+    if (!word) return;
+
+    // Gentle haptic pulse on mobile long-press
+    if (navigator.vibrate) {
+      try { navigator.vibrate(18); } catch (e) {}
+    }
+
+    dictCurrentWord = word;
+    dictCurrentLocation =
+      pageNum !== null && lineIdx !== null && wordIdx !== null
+        ? { pageNum, lineIdx, wordIdx }
+        : null;
+
+    $('selectionMeaningFab').classList.remove('visible');
+    $('dictWordTitle').textContent = word;
+    $('dictPhonetic').textContent = '';
+    $('dictPosBadge').style.display = 'none';
+    $('dictHindiMeaning').textContent = '—';
+    $('dictEnglishMeaning').textContent = '—';
+    $('dictExample').style.display = 'none';
+    $('dictSynonyms').innerHTML = '';
+    $('dictReadFromHereBtn').style.display = dictCurrentLocation ? 'inline-flex' : 'none';
+    $('dictLoading').style.display = 'block';
+    $('dictContent').style.opacity = '0.4';
+    openModal('dictionaryModal');
+
+    try {
+      const data = await lookupWordMeaning(word);
+      if (dictCurrentWord !== word) return;
+      $('dictLoading').style.display = 'none';
+      $('dictContent').style.opacity = '1';
+
+      $('dictPhonetic').textContent = data.phonetic || '';
+      if (data.part_of_speech) {
+        $('dictPosBadge').textContent = data.part_of_speech;
+        $('dictPosBadge').style.display = 'inline-flex';
+      }
+      $('dictHindiMeaning').textContent = data.hindi_meaning || 'Meaning not found';
+      $('dictEnglishMeaning').textContent = data.english_meaning || 'Definition not found';
+
+      if (data.example) {
+        $('dictExample').textContent = `"${data.example}"`;
+        $('dictExample').style.display = 'block';
+      }
+      const synWrap = $('dictSynonyms');
+      synWrap.innerHTML = '';
+      (data.synonyms || []).forEach((syn) => {
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = 'dict-syn-chip';
+        chip.textContent = syn;
+        chip.addEventListener('click', () => openWordMeaning(syn));
+        synWrap.appendChild(chip);
+      });
+    } catch (err) {
+      $('dictLoading').style.display = 'none';
+      $('dictContent').style.opacity = '1';
+      $('dictHindiMeaning').textContent = 'Could not load meaning';
+      $('dictEnglishMeaning').textContent = 'Check your internet connection.';
+    }
+  }
+
+  function speakSingleWord(word) {
+    if (!word) return;
+    if ('speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+        const utter = new SpeechSynthesisUtterance(word);
+        utter.lang = /[\u0900-\u097F]/.test(word) ? 'hi-IN' : 'en-IN';
+        utter.rate = 0.9;
+        window.speechSynthesis.speak(utter);
+        return;
+      } catch (e) {}
+    }
+    showToast(`Word: ${word}`);
+  }
+
+  /**
+   * Attach dual interaction to every word box/span:
+   *  - Quick Tap: jump & read aloud from this exact word
+   *  - Long-Press (450ms) / Right-Click / Shift+Click: open Hindi & English Meaning!
+   */
+  function attachWordInteractions(el, wordText, pageNum, lineIdx, wordIdx) {
+    let pressTimer = null;
+    let longPressFired = false;
+    let startX = 0;
+    let startY = 0;
+
+    const cancelPress = () => {
+      if (pressTimer) {
+        clearTimeout(pressTimer);
+        pressTimer = null;
+      }
+    };
+
+    el.addEventListener('pointerdown', (e) => {
+      if (e.button === 2) return;
+      longPressFired = false;
+      startX = e.clientX;
+      startY = e.clientY;
+      cancelPress();
+      pressTimer = setTimeout(() => {
+        longPressFired = true;
+        openWordMeaning(wordText, pageNum, lineIdx, wordIdx);
+      }, 450);
+    });
+
+    el.addEventListener('pointermove', (e) => {
+      if (!pressTimer) return;
+      if (Math.hypot(e.clientX - startX, e.clientY - startY) > 10) {
+        cancelPress();
+      }
+    });
+
+    el.addEventListener('pointerup', cancelPress);
+    el.addEventListener('pointercancel', cancelPress);
+    el.addEventListener('pointerleave', cancelPress);
+
+    el.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      cancelPress();
+      openWordMeaning(wordText, pageNum, lineIdx, wordIdx);
+    });
+
+    el.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (longPressFired) {
+        longPressFired = false;
+        return;
+      }
+      if (e.shiftKey) {
+        openWordMeaning(wordText, pageNum, lineIdx, wordIdx);
+        return;
+      }
+      // If user drag-selected text inside Text View, show meaning pill instead of jumping playback
+      const sel = window.getSelection ? String(window.getSelection()).trim() : '';
+      if (sel && sel.length > 0 && el.classList.contains('word-span')) {
+        return;
+      }
+      jumpAndReadFrom(pageNum, lineIdx, wordIdx);
+    });
+  }
+
   function renderPdfPageOverlay(pageNum, pageData) {
     const layer = $(`pdf-hl-${pageNum}`);
     const statusEl = $(`pdf-page-status-${pageNum}`);
@@ -780,11 +1046,8 @@
           wbox.style.top = `${w.y}%`;
           wbox.style.width = `${w.w}%`;
           wbox.style.height = `${w.h}%`;
-          wbox.title = `Read from: "${w.text}"`;
-          wbox.addEventListener('click', (e) => {
-            e.stopPropagation();
-            jumpAndReadFrom(pageNum, lineIdx, wordIdx);
-          });
+          wbox.title = `Tap to read • Hold/Right-click for meaning: "${w.text}"`;
+          attachWordInteractions(wbox, w.text, pageNum, lineIdx, wordIdx);
           layer.appendChild(wbox);
         });
       } else if (line.rects && line.rects[0]) {
@@ -796,10 +1059,7 @@
         hit.style.top = `${r.y}%`;
         hit.style.width = `${r.w}%`;
         hit.style.height = `${r.h}%`;
-        hit.addEventListener('click', (e) => {
-          e.stopPropagation();
-          jumpAndReadFrom(pageNum, lineIdx, 0);
-        });
+        attachWordInteractions(hit, line.text, pageNum, lineIdx, 0);
         layer.appendChild(hit);
       }
     });
@@ -844,9 +1104,8 @@
         wSpan.dataset.idx = String(lineIdx);
         wSpan.dataset.widx = String(wordIdx);
         wSpan.textContent = tok;
-        wSpan.addEventListener('click', () => {
-          jumpAndReadFrom(pageNum, lineIdx, wordIdx);
-        });
+        wSpan.title = `Tap to read • Hold/Right-click for meaning: "${tok}"`;
+        attachWordInteractions(wSpan, tok, pageNum, lineIdx, wordIdx);
         lineWrap.appendChild(wSpan);
         lineWrap.appendChild(document.createTextNode(' '));
       });
@@ -1854,6 +2113,38 @@
       const isTextView = (window.SunoConfig.getSettings().readerViewMode || 'pdf') === 'text';
       $(isTextView ? 'viewPdfModeBtn' : 'viewTextModeBtn').click();
     });
+
+    // Dictionary modal buttons & text-selection floating pill
+    $('dictSpeakBtn').addEventListener('click', () => speakSingleWord(dictCurrentWord));
+    $('dictReadFromHereBtn').addEventListener('click', () => {
+      if (dictCurrentLocation) {
+        const { pageNum, lineIdx, wordIdx } = dictCurrentLocation;
+        closeModal('dictionaryModal');
+        jumpAndReadFrom(pageNum, lineIdx, wordIdx);
+      }
+    });
+    $('selectionMeaningFab').addEventListener('click', () => {
+      if (pendingSelectedText) {
+        openWordMeaning(pendingSelectedText);
+      }
+    });
+
+    const handleSelectionCheck = () => {
+      if (state.view !== 'reader') {
+        $('selectionMeaningFab').classList.remove('visible');
+        return;
+      }
+      const sel = window.getSelection ? cleanLookupWord(String(window.getSelection())) : '';
+      if (sel && sel.length >= 2 && sel.length <= 60) {
+        pendingSelectedText = sel;
+        $('selectionMeaningFab').textContent = `📖 Meaning: ${sel.length > 14 ? sel.slice(0, 14) + '…' : sel}`;
+        $('selectionMeaningFab').classList.add('visible');
+      } else {
+        pendingSelectedText = '';
+        $('selectionMeaningFab').classList.remove('visible');
+      }
+    };
+    document.addEventListener('selectionchange', handleSelectionCheck);
 
     // Reset auto-hide countdown when user interacts with player or header
     ['pointerdown', 'touchstart', 'click'].forEach((evName) => {

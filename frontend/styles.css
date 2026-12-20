@@ -1526,6 +1526,146 @@ body.theme-light .toast {
   color: #fff;
 }
 
+/* Word Dictionary (Hindi & English Meaning) */
+.selection-meaning-fab {
+  position: fixed;
+  top: max(70px, calc(env(safe-area-inset-top) + 60px));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 90;
+  display: none;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 16px;
+  border-radius: 999px;
+  border: 1px solid rgba(56, 189, 248, 0.5);
+  background: rgba(15, 23, 42, 0.94);
+  color: #f8fafc;
+  font-family: inherit;
+  font-size: 0.84rem;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.38);
+}
+
+.selection-meaning-fab.visible {
+  display: inline-flex;
+}
+
+body.theme-light .selection-meaning-fab {
+  background: #ffffff;
+  color: #0f172a;
+}
+
+.dict-sheet {
+  padding-bottom: max(18px, env(safe-area-inset-bottom));
+}
+
+.dict-pos-badge {
+  font-size: 0.68rem;
+  font-weight: 700;
+  text-transform: lowercase;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-2);
+  border: 1px solid rgba(56, 189, 248, 0.3);
+}
+
+.dict-phonetic {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+.dict-loading {
+  text-align: center;
+  padding: 24px 12px;
+  color: var(--text-muted);
+  font-size: 0.88rem;
+}
+
+.dict-card {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 13px 14px;
+  margin-bottom: 10px;
+}
+
+.dict-card.dict-hindi {
+  background: rgba(56, 189, 248, 0.12);
+  border-color: rgba(56, 189, 248, 0.35);
+}
+
+.dict-card-label {
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  margin-bottom: 6px;
+}
+
+.dict-card.dict-hindi .dict-card-label {
+  color: var(--accent-2);
+}
+
+.dict-card-value {
+  font-size: 1rem;
+  font-weight: 600;
+  line-height: 1.5;
+  color: var(--text);
+  word-break: break-word;
+}
+
+.dict-card.dict-hindi .dict-card-value {
+  font-size: 1.12rem;
+}
+
+.dict-example {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  font-size: 0.82rem;
+  font-style: italic;
+  color: var(--text-muted);
+  line-height: 1.45;
+}
+
+.dict-synonyms {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.dict-synonyms:empty {
+  display: none;
+}
+
+.dict-syn-chip {
+  font-size: 0.72rem;
+  font-weight: 600;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.dict-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.pdf-word-box,
+.word-span {
+  -webkit-touch-callout: none;
+}
+
 @media (min-width: 640px) {
   .modal-backdrop {
     align-items: center;
