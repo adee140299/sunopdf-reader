@@ -164,7 +164,7 @@
     applyFocusFontScale();
   }
 
-  function setFocusMode(enabled) {
+  function setFocusMode(enabled, hideReadingTime = false) {
     const prev = state.focusMode;
     state.focusMode = Boolean(enabled);
     document.body.classList.toggle('focus-mode', state.focusMode);
@@ -174,8 +174,8 @@
     if (label) label.textContent = state.focusMode ? 'Controls' : 'Full PDF';
     applyFocusFontScale();
     clearReadingTimeHideTimer();
-    setReadingTimePanelHidden(false);
-    if (state.focusMode) scheduleReadingTimePanelHide();
+    setReadingTimePanelHidden(state.focusMode && hideReadingTime);
+    if (state.focusMode && !hideReadingTime) scheduleReadingTimePanelHide();
     if (prev !== state.focusMode && state.activePdf && state.view === 'reader') {
       requestAnimationFrame(() => scrollToPage(state.currentPage, 'auto'));
     }
@@ -193,7 +193,7 @@
     state.autoHideTimer = setTimeout(() => {
       const nowState = window.SunoTTS.getState();
       if (state.view === 'reader' && state.activePdf && nowState.isPlaying && !nowState.isPaused) {
-        setFocusMode(true);
+        setFocusMode(true, true);
       }
     }, sec * 1000);
   }
