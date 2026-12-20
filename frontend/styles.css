@@ -1252,23 +1252,24 @@ body.theme-light .toast {
     box-shadow: 0 4px 18px rgba(0, 0, 0, 0.35);
   }
 
-  /* Full-screen Focus Mode on Mobile: EXACTLY 1 PDF page fills 100% of screen! */
+  /* Full-screen Focus Mode on Mobile: seamless edge-to-edge white PDF page (ZERO black bars!) */
   body.focus-mode.reader-is-active {
     overflow: hidden;
-    background: #0b1120;
+    background: #ffffff;
   }
 
-  body.focus-mode.reader-is-active.theme-light {
-    background: #e2e8f0;
+  body.focus-mode.reader-is-active .app-header {
+    display: none !important;
   }
 
   body.focus-mode.reader-is-active .main-content,
   body.focus-mode.reader-is-active .main-content.with-player {
-    margin-top: 0;
+    margin: 0;
     padding: 0;
     height: 100dvh;
     overflow: hidden;
     max-width: 100%;
+    background: #ffffff;
   }
 
   body.focus-mode.reader-is-active #view-reader,
@@ -1276,6 +1277,7 @@ body.theme-light .toast {
     height: 100dvh;
     margin: 0;
     padding: 0;
+    background: #ffffff;
   }
 
   body.focus-mode.reader-is-active .pdf-canvas-wrapper {
@@ -1286,6 +1288,7 @@ body.theme-light .toast {
     -webkit-overflow-scrolling: touch;
     gap: 0;
     padding: 0;
+    background: #ffffff;
   }
 
   body.focus-mode.reader-is-active .pdf-page-card {
@@ -1293,12 +1296,14 @@ body.theme-light .toast {
     height: 100dvh;
     min-height: 100dvh;
     width: 100vw;
-    padding: max(4px, env(safe-area-inset-top)) 0 max(4px, env(safe-area-inset-bottom));
+    padding: env(safe-area-inset-top) 0 calc(env(safe-area-inset-bottom) + 64px);
     justify-content: center;
     align-items: center;
     scroll-snap-align: start;
     scroll-snap-stop: always;
     gap: 0;
+    background: #ffffff;
+    border-bottom: 1px solid #e2e8f0;
   }
 
   body.focus-mode.reader-is-active .pdf-page-card-header {
@@ -1306,21 +1311,36 @@ body.theme-light .toast {
   }
 
   body.focus-mode.reader-is-active .pdf-page-stage {
-    width: auto;
+    width: 100vw;
     max-width: 100vw;
-    max-height: calc(100dvh - 8px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+    max-height: calc(100dvh - 64px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
     border-radius: 0;
     box-shadow: none;
     display: flex;
     align-items: center;
     justify-content: center;
+    background: #ffffff;
   }
 
   body.focus-mode.reader-is-active .pdf-page-stage canvas {
-    width: auto !important;
+    width: 100vw !important;
     height: auto !important;
     max-width: 100vw;
-    max-height: calc(100dvh - 8px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+    max-height: calc(100dvh - 64px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  }
+
+  /* Ensure floating controls stay super crisp on the seamless white full-screen page */
+  body.focus-mode.reader-is-active .focus-toggle-fab {
+    background: rgba(15, 23, 42, 0.88);
+    color: #f8fafc;
+    border-color: rgba(15, 23, 42, 0.15);
+    opacity: 0.9;
+  }
+
+  body.focus-mode.reader-is-active .live-caption-bar {
+    background: rgba(15, 23, 42, 0.9);
+    color: #f8fafc;
+    border-color: rgba(15, 23, 42, 0.12);
   }
 
   body.focus-mode.reader-is-active .reader-surface {
@@ -1328,6 +1348,6 @@ body.theme-light .toast {
     overflow-y: auto;
     border-radius: 0;
     border: none;
-    padding: max(18px, env(safe-area-inset-top)) 16px max(48px, env(safe-area-inset-bottom));
+    padding: max(18px, env(safe-area-inset-top)) 16px max(90px, env(safe-area-inset-bottom));
   }
 }
