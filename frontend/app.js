@@ -68,6 +68,24 @@
     return document.getElementById(id);
   }
 
+  function getReaderViewMode() {
+    const settings = window.SunoConfig.getSettings();
+    return window.innerWidth <= 768
+      ? (settings.mobileReaderViewMode || 'text')
+      : (settings.readerViewMode || 'pdf');
+  }
+
+  function saveReaderViewMode(mode) {
+    const setting = window.innerWidth <= 768 ? 'mobileReaderViewMode' : 'readerViewMode';
+    window.SunoConfig.saveSettings({ [setting]: mode });
+  }
+
+  function isMobilePageFlipEnabled() {
+    return state.focusMode &&
+      window.innerWidth <= 768 &&
+      window.SunoConfig.getSettings().mobilePageTurnMode !== 'vertical';
+  }
+
   function showToast(msg, duration = 2800) {
     const container = $('toastContainer');
     const el = document.createElement('div');
@@ -132,7 +150,7 @@
   function applyFocusFontScale() {
     const mobileFocus = state.focusMode && window.innerWidth <= 768;
     const isDemo = Boolean(state.activePdf && state.activePdf.isDemo);
-    const viewMode = isDemo ? 'text' : (window.SunoConfig.getSettings().readerViewMode || 'pdf');
+    const viewMode = isDemo ? 'text' : getReaderViewMode();
     const isTextView = viewMode === 'text';
     const scale = mobileFocus && isTextView ? state.focusZoom : 1;
     $('readerFontScale').textContent = `${Math.round(scale * 100)}%`;
@@ -142,7 +160,18 @@
       isTextView ? 'Switch to original PDF view' : 'Switch to reflowed text view'
     );
     $('focusReaderModeToggle').style.display = isDemo ? 'none' : '';
-    $('focusReaderTools').style.display = mobileFocus && isTextView ? 'inline-flex' : 'none';
+    $('focusReaderTools').style.display = mobileFocus ? 'inline-flex' : 'none';
+    $('focusFontControls').style.display = mobileFocus && isTextView ? 'inline-flex' : 'none';
+    const horizontalPageTurn = isMobilePageFlipEnabled();
+    document.body.classList.toggle('mobile-page-turn-horizontal', horizontalPageTurn);
+    $('pageTurnModeBtn').textContent = horizontalPageTurn ? '↔' : '↕';
+    $('pageTurnModeBtn').setAttribute(
+      'aria-label',
+      horizontalPageTurn ? 'Switch to vertical scrolling' : 'Switch to horizontal page turning'
+    );
+    $('pageTurnModeBtn').title = horizontalPageTurn
+      ? 'Switch to vertical scrolling'
+      : 'Switch to horizontal page turning';
     $('readerFontDownBtn').title = 'Decrease reading font size';
     $('readerFontUpBtn').title = 'Increase reading font size';
 
@@ -158,7 +187,7 @@
 
   function changeFocusFontScale(delta) {
     const isDemo = Boolean(state.activePdf && state.activePdf.isDemo);
-    if (!isDemo && (window.SunoConfig.getSettings().readerViewMode || 'pdf') !== 'text') {
+    if (!isDemo && getReaderViewMode() !== 'text') {
       return;
     }
     state.focusZoom = Math.max(0.8, Math.min(1.6, Math.round((state.focusZoom + delta) * 100) / 100));
@@ -172,8 +201,12 @@
     const icon = $('focusToggleIcon');
     const label = $('focusToggleLabel');
     if (icon) icon.textContent = state.focusMode ? '⌃' : '⛶';
-    if (label) label.textContent = state.focusMode ? 'Controls' : 'Full PDF';
-    applyFocusFontScale();
+    if (label) {
+      label.textContent = state.focusMode
+        ? 'Controls'
+        : getReaderViewMode() === 'text' ? 'Full Reader' : 'Full PDF';
+    }
+    syncReaderViewModeUI();
     clearReadingTimeHideTimer();
     // Always keep the Time Remaining box closed by default; open only when user taps "Time left"
     setReadingTimePanelHidden(true);
@@ -473,7 +506,11 @@
       $('totalPagesLabel').textContent = `/ ${numPages}`;
       $('pageNumberInput').max = numPages;
       $('pageNumberInput').value = resumePage;
-      $('readerDocMeta').textContent = `Page ${resumePage} of ${numPages} • Scroll full PDF`;
+      const mobilePageTurn = window.SunoConfig.getSettings().mobilePageTurnMode !== 'vertical';
+      const navigationHint = window.innerWidth <= 768
+        ? `Full screen: ${mobilePageTurn ? 'swipe left/right' : 'scroll vertically'}`
+        : 'Scroll full PDF';
+      $('readerDocMeta').textContent = `Page ${resumePage} of ${numPages} • ${navigationHint}`;
 
       switchView('reader');
       syncReaderViewModeUI();
@@ -483,7 +520,7 @@
       // Scroll to last read page & pre-render it right away
       await ensurePageDataLoaded(resumePage);
       syncActivePageState(resumePage, resumeSentence, 0);
-      if ((window.SunoConfig.getSettings().readerViewMode || 'pdf') === 'pdf') {
+      if (getReaderViewMode() === 'pdf') {
         await ensurePdfPageRendered(resumePage);
       }
       if (resumePage > 1) {
@@ -550,12 +587,14 @@
 
   function syncReaderViewModeUI() {
     const isDemo = Boolean(state.activePdf && state.activePdf.isDemo);
-    const viewMode = isDemo ? 'text' : (window.SunoConfig.getSettings().readerViewMode || 'pdf');
+    const viewMode = isDemo ? 'text' : getReaderViewMode();
     $('readerToolbarRow').style.display = isDemo ? 'none' : 'flex';
     $('viewPdfModeBtn').classList.toggle('active', viewMode === 'pdf');
     $('viewTextModeBtn').classList.toggle('active', viewMode === 'text');
     $('pdfCanvasWrapper').style.display = !isDemo && viewMode === 'pdf' ? 'flex' : 'none';
-    $('readerTextContainer').style.display = isDemo || viewMode === 'text' ? 'block' : 'none';
+    $('readerTextContainer').style.display = isDemo || viewMode === 'text'
+      ? (isMobilePageFlipEnabled() ? 'flex' : 'block')
+      : 'none';
     applyFocusFontScale();
   }
 
@@ -595,23 +634,9 @@
         });
       }, { rootMargin: '600px 0px' });
 
-      state.scrollSpyObserver = new IntersectionObserver((entries) => {
-        let best = null;
-        entries.forEach((entry) => {
-          if (entry.isIntersecting && (!best || entry.intersectionRatio > best.intersectionRatio)) {
-            best = entry;
-          }
-        });
-        if (best && !window.SunoTTS.getState().isPlaying) {
-          const p = Number(best.target.dataset.page);
-          if (p && p !== state.currentPage) {
-            state.currentPage = p;
-            $('pageNumberInput').value = p;
-            $('readerDocMeta').textContent = `Page ${p} of ${state.numPages}`;
-            updateBookmarkButton();
-          }
-        }
-      }, { threshold: [0.25, 0.5, 0.75] });
+      state.scrollSpyObserver = new IntersectionObserver(updateCurrentPageFromEntries, {
+        threshold: [0.25, 0.5, 0.75]
+      });
 
       wrapper.querySelectorAll('.pdf-page-card').forEach((card) => {
         state.renderObserver.observe(card);
@@ -656,9 +681,34 @@
         });
       }, { rootMargin: '500px 0px' });
 
+      if (!state.scrollSpyObserver) {
+        state.scrollSpyObserver = new IntersectionObserver(updateCurrentPageFromEntries, {
+          threshold: [0.25, 0.5, 0.75]
+        });
+      }
+
       container.querySelectorAll('.text-page-section').forEach((sec) => {
         state.textObserver.observe(sec);
+        state.scrollSpyObserver.observe(sec);
       });
+    }
+  }
+
+  function updateCurrentPageFromEntries(entries) {
+    let best = null;
+    entries.forEach((entry) => {
+      if (entry.isIntersecting && (!best || entry.intersectionRatio > best.intersectionRatio)) {
+        best = entry;
+      }
+    });
+    if (best && !window.SunoTTS.getState().isPlaying) {
+      const pageNum = Number(best.target.dataset.page);
+      if (pageNum && pageNum !== state.currentPage) {
+        state.currentPage = pageNum;
+        $('pageNumberInput').value = pageNum;
+        $('readerDocMeta').textContent = `Page ${pageNum} of ${state.numPages}`;
+        updateBookmarkButton();
+      }
     }
   }
 
@@ -1342,10 +1392,25 @@
     const safePage = Math.max(1, Math.min(state.numPages, Number(pageNum) || 1));
     const viewMode = state.activePdf && state.activePdf.isDemo
       ? 'text'
-      : (window.SunoConfig.getSettings().readerViewMode || 'pdf');
+      : getReaderViewMode();
     const target = $(viewMode === 'pdf' ? `pdf-card-${safePage}` : `text-page-${safePage}`);
     if (target) {
-      target.scrollIntoView({ behavior, block: 'start' });
+      target.scrollIntoView({
+        behavior,
+        block: 'start',
+        inline: isMobilePageFlipEnabled() ? 'start' : 'nearest'
+      });
+    }
+  }
+
+  function updateCurrentPageFromHorizontalScroll(scroller) {
+    if (!isMobilePageFlipEnabled() || !state.numPages || window.SunoTTS.getState().isPlaying) return;
+    const pageNum = Math.max(
+      1,
+      Math.min(state.numPages, Math.round(scroller.scrollLeft / Math.max(1, scroller.clientWidth)) + 1)
+    );
+    if (pageNum !== state.currentPage) {
+      syncActivePageState(pageNum, 0, 0);
     }
   }
 
@@ -1356,7 +1421,7 @@
     syncActivePageState(safePage, sentenceIdx, 0);
     scrollToPage(safePage, autoStartPlay ? 'smooth' : 'auto');
 
-    if (!state.activePdf.isDemo && (window.SunoConfig.getSettings().readerViewMode || 'pdf') === 'pdf') {
+    if (!state.activePdf.isDemo && getReaderViewMode() === 'pdf') {
       await ensurePdfPageRendered(safePage);
     }
 
@@ -1569,7 +1634,7 @@
       const nextPage = await findNextReadablePage(fromPageNum);
       if (!nextPage) return;
       const pd = await ensurePageDataLoaded(nextPage);
-      if (!state.activePdf.isDemo && (window.SunoConfig.getSettings().readerViewMode || 'pdf') === 'pdf') {
+      if (!state.activePdf.isDemo && getReaderViewMode() === 'pdf') {
         ensurePdfPageRendered(nextPage);
       }
       if (pd && pd.sentences && pd.sentences.length) {
@@ -1747,7 +1812,7 @@
               scrollToPage(fastNext, 'smooth');
               highlightWord(fastNext, 0, 0);
             }
-            if (!state.activePdf.isDemo && (settings.readerViewMode || 'pdf') === 'pdf') {
+            if (!state.activePdf.isDemo && getReaderViewMode() === 'pdf') {
               ensurePdfPageRendered(fastNext);
             }
             return;
@@ -1946,6 +2011,9 @@
       const wasPlaying = window.SunoTTS.getState().isPlaying;
       loadReaderPage(target, 0, wasPlaying);
     });
+    const onMobilePageScroll = (event) => updateCurrentPageFromHorizontalScroll(event.currentTarget);
+    $('pdfCanvasWrapper').addEventListener('scroll', onMobilePageScroll, { passive: true });
+    $('readerTextContainer').addEventListener('scroll', onMobilePageScroll, { passive: true });
 
     // Bookmarks
     $('readerBookmarkBtn').addEventListener('click', () => {
@@ -2099,7 +2167,7 @@
 
     // PDF View / Text View toggle & manual OCR trigger
     $('viewPdfModeBtn').addEventListener('click', async () => {
-      window.SunoConfig.saveSettings({ readerViewMode: 'pdf' });
+      saveReaderViewMode('pdf');
       syncReaderViewModeUI();
       if (state.activePdf && !state.activePdf.isDemo) {
         await ensurePdfPageRendered(state.currentPage);
@@ -2109,7 +2177,7 @@
       }
     });
     $('viewTextModeBtn').addEventListener('click', () => {
-      window.SunoConfig.saveSettings({ readerViewMode: 'text' });
+      saveReaderViewMode('text');
       syncReaderViewModeUI();
       scrollToPage(state.currentPage, 'auto');
       highlightSentence(state.activeSentenceIndex, false);
@@ -2122,11 +2190,12 @@
     window.addEventListener('resize', () => {
       if (resizeTimer) clearTimeout(resizeTimer);
       resizeTimer = setTimeout(() => {
+        syncReaderViewModeUI();
         if (
           state.view === 'reader' &&
           state.activePdf &&
           !state.activePdf.isDemo &&
-          (window.SunoConfig.getSettings().readerViewMode || 'pdf') === 'pdf'
+          getReaderViewMode() === 'pdf'
         ) {
           const cur = state.currentPage;
           state.renderedPages.clear();
@@ -2253,8 +2322,16 @@
     });
     $('readerFontDownBtn').addEventListener('click', () => changeFocusFontScale(-0.1));
     $('readerFontUpBtn').addEventListener('click', () => changeFocusFontScale(0.1));
+    $('pageTurnModeBtn').addEventListener('click', () => {
+      const current = window.SunoConfig.getSettings().mobilePageTurnMode || 'horizontal';
+      const next = current === 'horizontal' ? 'vertical' : 'horizontal';
+      window.SunoConfig.saveSettings({ mobilePageTurnMode: next });
+      syncReaderViewModeUI();
+      requestAnimationFrame(() => scrollToPage(state.currentPage, 'auto'));
+      showToast(next === 'horizontal' ? 'Swipe left or right to turn pages.' : 'Vertical page scrolling enabled.');
+    });
     $('focusReaderModeToggle').addEventListener('click', () => {
-      const isTextView = (window.SunoConfig.getSettings().readerViewMode || 'pdf') === 'text';
+      const isTextView = getReaderViewMode() === 'text';
       $(isTextView ? 'viewPdfModeBtn' : 'viewTextModeBtn').click();
     });
 

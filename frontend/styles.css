@@ -1356,6 +1356,12 @@ body.focus-mode.reader-is-active.reading-time-hidden .reading-time-restore {
   border-radius: 14px;
 }
 
+.focus-font-controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
 .focus-reader-tools button {
   min-width: 36px;
   height: 34px;
@@ -1827,8 +1833,7 @@ body.theme-light .selection-meaning-fab {
 }
 
 /* ============================================================================
-   Mobile Full-Screen Single-Page PDF Experience (<= 768px)
-   Shows 1 crisp page filling the entire screen; smooth scroll-snap to next page!
+   Mobile Full-Screen Reader Experience (<= 768px)
    ============================================================================ */
 @media (max-width: 768px) {
   body.reader-is-active .main-content {
@@ -1964,7 +1969,7 @@ body.theme-light .selection-meaning-fab {
     overflow-y: auto;
     border-radius: 0;
     border: none;
-    padding: max(56px, calc(env(safe-area-inset-top) + 48px)) 12px max(82px, calc(env(safe-area-inset-bottom) + 70px));
+    padding: max(12px, env(safe-area-inset-top)) 12px max(76px, calc(env(safe-area-inset-bottom) + 68px));
     line-height: 1.55;
   }
 
@@ -1976,6 +1981,42 @@ body.theme-light .selection-meaning-fab {
 
   body.focus-mode.reader-is-active .text-page-divider {
     margin-bottom: 6px;
+  }
+
+  body.mobile-page-turn-horizontal.focus-mode.reader-is-active .pdf-canvas-wrapper {
+    flex-direction: row;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scroll-snap-type: x mandatory;
+  }
+
+  body.mobile-page-turn-horizontal.focus-mode.reader-is-active .pdf-page-card {
+    flex: 0 0 100vw;
+    min-width: 100vw;
+  }
+
+  body.mobile-page-turn-horizontal.focus-mode.reader-is-active .reader-surface {
+    display: flex;
+    flex-direction: row;
+    gap: 0;
+    overflow-x: auto;
+    overflow-y: hidden;
+    padding: 0;
+    scroll-snap-type: x mandatory;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  body.mobile-page-turn-horizontal.focus-mode.reader-is-active .text-page-section {
+    flex: 0 0 100vw;
+    width: 100vw;
+    height: 100dvh;
+    box-sizing: border-box;
+    margin: 0;
+    padding: max(12px, env(safe-area-inset-top)) 16px max(76px, calc(env(safe-area-inset-bottom) + 68px));
+    overflow-y: auto;
+    scroll-snap-align: start;
+    scroll-snap-stop: always;
+    scroll-margin: 0;
   }
 
   body.focus-mode.reader-is-active .focus-reader-tools button:disabled {
