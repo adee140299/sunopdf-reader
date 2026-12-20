@@ -13,10 +13,15 @@
   const IS_LOCALHOST =
     typeof window !== 'undefined' &&
     (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
+  const IS_NATIVE_APP =
+    typeof window !== 'undefined' &&
+    window.Capacitor &&
+    typeof window.Capacitor.nativePromise === 'function';
+  const IS_LOCAL_DEVELOPMENT = IS_LOCALHOST && !IS_NATIVE_APP;
 
   const DEFAULT_SETTINGS = {
-    // Auto-uses local backend for Mac testing; uses live Render backend everywhere else!
-    ttsBackendUrl: IS_LOCALHOST ? 'http://localhost:8000' : PROD_BACKEND_URL,
+    // Capacitor uses localhost as its app origin; only browser-based local development uses localhost:8000.
+    ttsBackendUrl: IS_LOCAL_DEVELOPMENT ? 'http://localhost:8000' : PROD_BACKEND_URL,
 
     // Voice & Reading Preferences
     voiceEngine: 'natural', // 'natural' (Edge Neural MP3, lock-screen) | 'device' (Offline Web Speech / Robotic)
@@ -54,7 +59,7 @@
           }
         }
         // Auto-upgrade empty or localhost URL when opened on hosted HTTPS (phones/tablets)
-        if (!IS_LOCALHOST && (!merged.ttsBackendUrl || merged.ttsBackendUrl.includes('localhost') || merged.ttsBackendUrl.includes('127.0.0.1'))) {
+        if (!IS_LOCAL_DEVELOPMENT && (!merged.ttsBackendUrl || merged.ttsBackendUrl.includes('localhost') || merged.ttsBackendUrl.includes('127.0.0.1'))) {
           merged.ttsBackendUrl = PROD_BACKEND_URL;
         }
         return merged;
